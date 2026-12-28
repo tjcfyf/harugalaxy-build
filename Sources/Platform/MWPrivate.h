@@ -9,6 +9,10 @@ FOUNDATION_EXPORT void MWLoadPrivateFrameworks(void);
 FOUNDATION_EXPORT NSString *MWSceneCapabilityIssue(void);
 FOUNDATION_EXPORT NSError *MWError(NSInteger code, NSString *message);
 
+@interface FBProcessManager (MWIdentityLookup)
+- (id)processForIdentity:(RBSProcessIdentity *)identity;
+@end
+
 // Runtime declarations: LeoNatan/Apple-Runtime-Headers, UIKitCore.
 @interface UIScenePresentationBinder (MWLifecycle)
 - (void)removeScene:(id)scene;

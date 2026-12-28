@@ -64,7 +64,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     };
 }
 
-@interface MWSceneSession ()
+@interface MWSceneSession () <MWWorkspaceSceneRequestHandling>
 @property(nonatomic,copy,readwrite) NSString *sceneIdentifier;
 @end
 

@@ -148,11 +148,18 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     __weak typeof(self) weakSelf=self;
     @try {
         RBSProcessIdentity *identity=[PrivClass(RBSProcessIdentity) identityForEmbeddedApplicationIdentifier:self.bundleIdentifier];
-        FBProcessManager *manager=[PrivClass(FBProcessManager) sharedInstance];
+        // The provider must RETURN the execution context. Calling
+        // -[FBProcessManager launchProcessWithContext:] here looks equivalent,
+        // but that method returns void: the provider returned nil, so the
+        // transaction built a default context with launchIntent=0. iOS 16+
+        // later repairs launchIntent from the scene activation settings;
+        // iOS 15 has no copyOrUpdateForSceneActivationWithSettings:, so the
+        // guest was started without the foreground launch intent and legacy
+        // / single-scene apps never attached their window to our scene.
         _transaction=[[PrivClass(FBApplicationProcessLaunchTransaction) alloc] initWithProcessIdentity:identity executionContextProvider:^id {
             FBMutableProcessExecutionContext *context=[PrivClass(FBMutableProcessExecutionContext) new];
             context.identity=identity; context.environment=@{}; context.launchIntent=4;
-            return [manager launchProcessWithContext:context];
+            return context;
         }];
         if(!_transaction) { [self fail:MWError(12,@"无法创建应用启动请求。")]; return; }
         [_transaction setCompletionBlock:^{
@@ -212,6 +219,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         parameters.settings=settings;
         UIMutableApplicationSceneClientSettings *client=[PrivClass(UIMutableApplicationSceneClientSettings) new];
         client.interfaceOrientation=_orientation;
+        client.statusBarStyle=0;
         parameters.clientSettings=client;
         _scene=[[PrivClass(FBSceneManager) sharedInstance] createSceneWithDefinition:definition initialParameters:parameters];
         if(_scene && MWKeyboardFocus.shared.supportsGuestHosting)

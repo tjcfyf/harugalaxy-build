@@ -16,7 +16,8 @@ static NSDictionary *MWLayerGroup(id value) {
         if(samples.count==16) break;
         [samples addObject:@{@"keyboard":MWRuntimeBoolValue(layer,@"isKeyboardLayer"),
             @"keyboardProxy":MWRuntimeBoolValue(layer,@"isKeyboardProxyLayer"),
-            @"type":MWRuntimeIntegerValue(layer,@"type")}];
+            @"type":MWRuntimeIntegerValue(layer,@"type"),
+            @"level":MWRuntimeIntegerValue(layer,@"level")}];
     }
     // Only category counts and types, no context IDs or guest contents.
     return @{@"available":@YES,@"count":@(list.count),@"truncated":@(list.count>16),@"layers":samples};

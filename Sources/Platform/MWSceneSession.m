@@ -330,7 +330,33 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         client=mutable;
     }
     parameters.clientSettings=client;
-    FBScene *scene=[[PrivClass(FBSceneManager) sharedInstance] createSceneWithDefinition:definition initialParameters:parameters];
+    id manager=[PrivClass(FBSceneManager) sharedInstance];
+    @try {
+        id fbProcess=[[PrivClass(FBProcessManager) sharedInstance] processForIdentity:identity];
+        id provider=MWRuntimeObjectValue(fbProcess,@"workspace") ?: [fbProcess valueForKey:@"workspace"];
+        SEL fullSelector=NSSelectorFromString(@"_createSceneWithDefinition:settings:initialClientSettings:transitionContext:fromRemnant:usingClientProvider:completion:");
+        if(provider && manager && [manager respondsToSelector:fullSelector]) {
+            id transitionContext=[PrivClass(UIApplicationSceneTransitionContext) new];
+            @try { ((void(*)(id,SEL,BOOL))objc_msgSend)(transitionContext,NSSelectorFromString(@"setShouldTakeKeyboardFocus:"),YES); }
+            @catch(NSException *exception) { (void)exception; }
+            void (^completion)(BOOL)=^(BOOL success) {
+                MWLog(@"guest.scene_create_completion",@{@"bundle":self.bundleIdentifier,@"scene":identifier ?: @"none",
+                    @"success":@(success),@"provider":NSStringFromClass([provider class])});
+            };
+            FBScene *scene=((id(*)(id,SEL,id,id,id,id,id,id,id))objc_msgSend)(manager,fullSelector,definition,
+                parameters.settings,parameters.clientSettings,transitionContext,nil,provider,[completion copy]);
+            if(scene) {
+                MWLog(@"guest.scene_created_with_transition",@{@"bundle":self.bundleIdentifier,@"scene":identifier ?: @"none",
+                    @"provider":NSStringFromClass([provider class]),@"transition":NSStringFromClass([transitionContext class])});
+                return scene;
+            }
+            MWLog(@"guest.scene_create_full_empty",@{@"bundle":self.bundleIdentifier,@"scene":identifier ?: @"none"});
+        }
+    } @catch(NSException *exception) {
+        MWLog(@"guest.scene_create_full_exception",@{@"bundle":self.bundleIdentifier,@"scene":identifier ?: @"none",
+            @"reason":exception.reason ?: @"unknown"});
+    }
+    FBScene *scene=[manager createSceneWithDefinition:definition initialParameters:parameters];
     if(!scene && error) *error=MWError(16,@"系统未能创建应用场景，可能不支持小窗。");
     return scene;
 }

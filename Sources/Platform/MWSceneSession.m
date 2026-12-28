@@ -16,6 +16,7 @@
 #import "MWBackgroundLease.h"
 #import "MWSceneLayerDiagnostics.h"
 #import "MWGuestTermination.h"
+#import "MWWorkspaceHost.h"
 #import "../Core/MWGuestPolicy.h"
 #import "../Core/MWSceneGeometry.h"
 #import "../Core/MWGuestLaunchGate.h"
@@ -63,6 +64,10 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     };
 }
 
+@interface MWSceneSession ()
+@property(nonatomic,copy,readwrite) NSString *sceneIdentifier;
+@end
+
 @implementation MWSceneSession {
     FBApplicationProcessLaunchTransaction *_transaction;
     FBScene *_scene;
@@ -97,6 +102,8 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     RBSProcessHandle *_ownedProcessForUserClose;
     MWGuestLaunchGate _launchGate;
     BOOL _resetInProgress;
+    RBSProcessIdentity *_launchIdentity;
+    __weak id _workspace;
 }
 
 - (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier {
@@ -136,6 +143,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     if(MWGuestResetPending(self.bundleIdentifier)) { completion(MWError(73,@"该应用的旧进程尚未结束，请稍后重新打开。")); return; }
     _started=YES; _size=size; _completion=[completion copy];
     MWLog(@"guest.application_profile",_applicationProfile);
+    [[MWWorkspaceHost sharedHost] registerSession:self bundleIdentifier:self.bundleIdentifier];
     MWLog(@"guest.launch_requested",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,@"width":@(size.width),@"height":@(size.height)});
     NSString *issue=MWSceneCapabilityIssue();
     if(issue) { [self fail:MWError(11,issue)]; return; }
@@ -148,6 +156,8 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     __weak typeof(self) weakSelf=self;
     @try {
         RBSProcessIdentity *identity=[PrivClass(RBSProcessIdentity) identityForEmbeddedApplicationIdentifier:self.bundleIdentifier];
+        _launchIdentity=identity;
+        [[MWWorkspaceHost sharedHost] install];
         // The provider must RETURN the execution context. Calling
         // -[FBProcessManager launchProcessWithContext:] here looks equivalent,
         // but that method returns void: the provider returned nil, so the
@@ -180,6 +190,132 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     }
 }
 
+- (UIMutableApplicationSceneSettings *)newGuestSceneSettings {
+    UIMutableApplicationSceneSettings *settings=[PrivClass(UIMutableApplicationSceneSettings) new];
+    settings.displayConfiguration=UIScreen.mainScreen.displayConfiguration;
+    settings.foreground=_visible;
+    settings.frame=[self nativeSceneFrame];
+    settings.interfaceOrientation=_orientation;
+    [self applyDeviceOrientation:settings];
+    settings.level=1;
+    settings.canShowAlerts=YES;
+    // Keep persistence independent from the shared default scene identity,
+    // matching FrontBoardAppLauncher so saved state cannot hijack a guest.
+    settings.persistenceIdentifier=NSUUID.UUID.UUIDString;
+    settings.peripheryInsets=UIEdgeInsetsZero;
+    [self applySafeInsets:settings];
+    settings.statusBarDisabled=YES;
+    return settings;
+}
+- (FBScene *)createGuestSceneWithIdentifier:(NSString *)identifier specification:(id)specification initialClientSettings:(id)initialClientSettings error:(NSError **)error {
+    RBSProcessIdentity *identity=_process ? _process.identity : _launchIdentity;
+    if(!identity) {
+        if(error) *error=MWError(16,@"应用进程尚未就绪，无法创建场景。");
+        return nil;
+    }
+    Class specificationClass=NSClassFromString(@"FBSSceneSpecification");
+    Class applicationSpecificationClass=NSClassFromString(@"UIApplicationSceneSpecification");
+    BOOL usableSpecification=specificationClass && [specification isKindOfClass:specificationClass] &&
+        (!applicationSpecificationClass || [specification isKindOfClass:applicationSpecificationClass]);
+    id resolvedSpecification=usableSpecification ? specification : [PrivClass(UIApplicationSceneSpecification) specification];
+    FBSMutableSceneDefinition *definition=[PrivClass(FBSMutableSceneDefinition) definition];
+    definition.identity=[PrivClass(FBSSceneIdentity) identityForIdentifier:identifier];
+    definition.clientIdentity=[PrivClass(FBSSceneClientIdentity) identityForProcessIdentity:identity];
+    definition.specification=resolvedSpecification;
+    FBSMutableSceneParameters *parameters=[PrivClass(FBSMutableSceneParameters) parametersForSpecification:resolvedSpecification];
+    parameters.settings=[self newGuestSceneSettings];
+    Class clientSettingsClass=NSClassFromString(@"FBSSceneClientSettings");
+    id client=clientSettingsClass && [initialClientSettings isKindOfClass:clientSettingsClass] ? initialClientSettings : nil;
+    if(!client) {
+        UIMutableApplicationSceneClientSettings *mutable=[PrivClass(UIMutableApplicationSceneClientSettings) new];
+        mutable.interfaceOrientation=_orientation;
+        mutable.statusBarStyle=0;
+        client=mutable;
+    }
+    parameters.clientSettings=client;
+    FBScene *scene=[[PrivClass(FBSceneManager) sharedInstance] createSceneWithDefinition:definition initialParameters:parameters];
+    if(!scene && error) *error=MWError(16,@"系统未能创建应用场景，可能不支持小窗。");
+    return scene;
+}
+- (BOOL)adoptScene:(FBScene *)scene {
+    if(!scene) return NO;
+    _scene=scene;
+    _clientConnectionObserved=NO;
+    if(_process && MWKeyboardFocus.shared.supportsGuestHosting && !_inputEnvironment)
+        _inputEnvironment=[[MWSceneInputEnvironment alloc] initWithScene:_scene identifier:self.sceneIdentifier processIdentifier:_process.pid];
+    [self observeGuestInput];
+    _presenter=[_scene.uiPresentationManager createPresenterWithIdentifier:self.sceneIdentifier];
+    if(!_presenter) return NO;
+    // The presenter creates an internal background even when its public
+    // UIView is clear. Set the hosting context before it publishes layers.
+    if (MWIsInterviewAssistant(self.bundleIdentifier.UTF8String)) {
+        MWLog(@"display.presenter_background",MWApplyAssistantPresenterBackdrop(_presenter,self.bundleIdentifier));
+    }
+    [_presenter activate];
+    if(!_presenter.presentationView) return NO;
+    if(!_visible) [_presenter deactivate];
+    if(_process) [MWKeyboardFocus.shared registerGuest:self.sceneIdentifier processIdentifier:_process.pid scene:_scene];
+    return YES;
+}
+- (void)discardBlankSceneForAdoption {
+    NSString *oldIdentifier=[self.sceneIdentifier copy];
+    if(_observingInput && _scene) {
+        @try { ((void(*)(id,SEL,id))objc_msgSend)(_scene,NSSelectorFromString(@"removeObserver:"),self); }
+        @catch(NSException *exception) { MWLog(@"keyboard.guest_observer_cleanup_failed",@{@"scene":oldIdentifier}); }
+        _observingInput=NO;
+    }
+    @try { [_presenter deactivate]; [_presenter invalidate]; }
+    @catch(NSException *exception) { (void)exception; }
+    _presenter=nil;
+    [_inputEnvironment invalidate]; _inputEnvironment=nil;
+    if(_process) [MWKeyboardFocus.shared unregisterGuest:oldIdentifier];
+    if(_scene) {
+        @try { [[PrivClass(FBSceneManager) sharedInstance] destroyScene:oldIdentifier withTransitionContext:nil]; }
+        @catch(NSException *exception) { MWLog(@"guest.workspace_scene_destroy_failed",@{@"scene":oldIdentifier,@"reason":exception.reason ?: @"unknown"}); }
+    }
+    _scene=nil;
+    _clientConnectionObserved=NO;
+}
+- (void)handleWorkspaceSceneRequest:(id)options completion:(void (^)(id,NSError *))completion {
+    if(!completion) return;
+    if(_closed) { completion(nil,MWError(80,@"窗口已关闭。")); return; }
+    NSString *requested=MWRuntimeObjectValue(options,@"identifier");
+    if(![requested isKindOfClass:NSString.class] || !requested.length) requested=self.sceneIdentifier;
+    id specification=MWRuntimeObjectValue(options,@"specification");
+    id clientSettings=MWRuntimeObjectValue(options,@"initialClientSettings");
+    MWLog(@"guest.workspace_scene_request",@{@"bundle":self.bundleIdentifier,@"requested":requested,
+        @"current":self.sceneIdentifier,@"hasScene":@(_scene!=nil),@"clientConnected":@(_clientConnectionObserved),
+        @"specification":specification ? NSStringFromClass([specification class]) : @"nil",
+        @"clientSettings":clientSettings ? NSStringFromClass([clientSettings class]) : @"nil",
+        @"launchIdentity":_launchIdentity ? @"present" : @"nil",@"process":_process ? @(_process.pid) : @"nil"});
+    if(_scene && [requested isEqualToString:self.sceneIdentifier]) {
+        MWLog(@"guest.workspace_scene_request_reused",@{@"bundle":self.bundleIdentifier,@"scene":requested});
+        completion(_scene,nil); return;
+    }
+    if(_scene && _clientConnectionObserved) {
+        MWLog(@"guest.workspace_scene_request_ignored",@{@"bundle":self.bundleIdentifier,@"current":self.sceneIdentifier,@"requested":requested});
+        completion(nil,MWError(82,@"已有活动场景，无法替换。")); return;
+    }
+    BOOL replacing=(_scene!=nil);
+    if(replacing) [self discardBlankSceneForAdoption];
+    self.sceneIdentifier=requested;
+    NSError *error=nil;
+    FBScene *scene=[self createGuestSceneWithIdentifier:requested specification:specification initialClientSettings:clientSettings error:&error];
+    if(!scene) {
+        MWLog(@"guest.workspace_scene_create_failed",@{@"bundle":self.bundleIdentifier,@"scene":requested,@"error":MWErrorFields(error)});
+        completion(nil,error ?: MWError(83,@"无法创建应用请求的场景。")); return;
+    }
+    if(![self adoptScene:scene]) {
+        MWLog(@"guest.workspace_scene_adopt_failed",@{@"bundle":self.bundleIdentifier,@"scene":requested});
+        completion(nil,MWError(84,@"无法显示应用请求的场景。")); return;
+    }
+    MWLog(@"guest.workspace_scene_adopted",@{@"bundle":self.bundleIdentifier,@"scene":requested,@"replacing":@(replacing),
+        @"hasProcess":@(_process!=nil),@"contentWidth":@(_presenter.presentationView.bounds.size.width),
+        @"contentHeight":@(_presenter.presentationView.bounds.size.height),@"sceneManager":MWSceneManagerSnapshot()});
+    if(replacing && self.contentViewChangedHandler) self.contentViewChangedHandler(_presenter.presentationView);
+    completion(_scene,nil);
+}
+
 - (void)attachProcess:(RBSProcessIdentity *)identity {
     @try {
         NSError *error=nil;
@@ -197,46 +333,25 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         if(action==MWGuestLaunchFail) { [self fail:MWError(74,@"系统仍返回旧应用进程，未创建重复小窗。请手动结束原应用后重试。")]; return; }
         if(action!=MWGuestLaunchAttach) return;
         [[PrivClass(FBProcessManager) sharedInstance] registerProcessForAuditToken:_process.auditToken];
-        FBSMutableSceneDefinition *definition=[PrivClass(FBSMutableSceneDefinition) definition];
-        definition.identity=[PrivClass(FBSSceneIdentity) identityForIdentifier:self.sceneIdentifier];
-        definition.clientIdentity=[PrivClass(FBSSceneClientIdentity) identityForProcessIdentity:_process.identity];
-        definition.specification=[PrivClass(UIApplicationSceneSpecification) specification];
-        FBSMutableSceneParameters *parameters=[PrivClass(FBSMutableSceneParameters) parametersForSpecification:definition.specification];
-        UIMutableApplicationSceneSettings *settings=[PrivClass(UIMutableApplicationSceneSettings) new];
-        settings.displayConfiguration=UIScreen.mainScreen.displayConfiguration;
-        settings.foreground=_visible;
-        settings.frame=[self nativeSceneFrame];
-        settings.interfaceOrientation=_orientation;
-        [self applyDeviceOrientation:settings];
-        settings.level=1;
-        settings.canShowAlerts=YES;
-        // Keep persistence independent from the shared default scene identity,
-        // matching FrontBoardAppLauncher so saved state cannot hijack a guest.
-        settings.persistenceIdentifier=NSUUID.UUID.UUIDString;
-        settings.peripheryInsets=UIEdgeInsetsZero;
-        [self applySafeInsets:settings];
-        settings.statusBarDisabled=YES;
-        parameters.settings=settings;
-        UIMutableApplicationSceneClientSettings *client=[PrivClass(UIMutableApplicationSceneClientSettings) new];
-        client.interfaceOrientation=_orientation;
-        client.statusBarStyle=0;
-        parameters.clientSettings=client;
-        _scene=[[PrivClass(FBSceneManager) sharedInstance] createSceneWithDefinition:definition initialParameters:parameters];
-        if(_scene && MWKeyboardFocus.shared.supportsGuestHosting)
+        id fbProcess=[[PrivClass(FBProcessManager) sharedInstance] processForIdentity:_process.identity];
+        id workspace=MWRuntimeObjectValue(fbProcess,@"workspace");
+        _workspace=workspace;
+        [[MWWorkspaceHost sharedHost] attachToProcess:fbProcess reason:@"attach"];
+        MWLog(@"guest.workspace_attach",@{@"bundle":self.bundleIdentifier,@"pid":@(_process.pid),
+            @"fbProcess":fbProcess ? NSStringFromClass([fbProcess class]) : @"nil",
+            @"workspace":MWWorkspaceSnapshot(workspace),@"sceneManager":MWSceneManagerSnapshot(),
+            @"existingScene":self.sceneIdentifier,@"hasScene":@(_scene!=nil)});
+        if(!_scene) {
+            NSError *sceneError=nil;
+            _scene=[self createGuestSceneWithIdentifier:self.sceneIdentifier specification:nil initialClientSettings:nil error:&sceneError];
+            if(!_scene) { [self fail:sceneError ?: MWError(16,@"此应用未提供可显示的场景，可能不支持小窗。")]; return; }
+        }
+        if(!_presenter) {
+            if(![self adoptScene:_scene]) { [self fail:MWError(16,@"此应用未提供可显示的小窗视图。")]; return; }
+        }
+        if(!_inputEnvironment && _scene && MWKeyboardFocus.shared.supportsGuestHosting)
             _inputEnvironment=[[MWSceneInputEnvironment alloc] initWithScene:_scene identifier:self.sceneIdentifier processIdentifier:_process.pid];
-        [self observeGuestInput];
-        _presenter=[_scene.uiPresentationManager createPresenterWithIdentifier:self.sceneIdentifier];
-        if(!_scene || !_presenter) {
-            [self fail:MWError(16,@"此应用未提供可显示的场景，可能不支持小窗。")]; return;
-        }
-        // The presenter creates an internal background even when its public
-        // UIView is clear. Set the hosting context before it publishes layers.
-        if (MWIsInterviewAssistant(self.bundleIdentifier.UTF8String)) {
-            MWLog(@"display.presenter_background",MWApplyAssistantPresenterBackdrop(_presenter,self.bundleIdentifier));
-        }
-        [_presenter activate];
         if(!_presenter.presentationView) { [self fail:MWError(16,@"应用未提供可显示的小窗视图。")]; return; }
-        if(!_visible) [_presenter deactivate];
         [self updateBackgroundLease];
         [MWKeyboardFocus.shared registerGuest:self.sceneIdentifier processIdentifier:_process.pid scene:_scene];
         MWLog(@"guest.presenter_ready",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,@"pid":@(_process.pid),@"note":@"presenter object only; first frame not observed"});
@@ -359,7 +474,8 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         @"nonKeyboardLayerCount":list && typesKnown ? @(nonKeyboard) : @"unavailable",
         @"presenterActive":MWRuntimeBoolValue(_presenter,@"isActive"),@"presenterHosting":MWRuntimeBoolValue(_presenter,@"isHosting"),
         @"foreground":MWSceneForeground(MWRuntimeObjectValue(_scene,@"settings")),@"visibleRequested":@(_visible),
-        @"width":@(_size.width),@"height":@(_size.height)};
+        @"width":@(_size.width),@"height":@(_size.height),
+        @"workspace":MWWorkspaceSnapshot(_workspace),@"sceneManager":MWSceneManagerSnapshot()};
 }
 - (void)observeRendering:(NSString *)reason {
     [self observeInputLayers:reason];
@@ -719,6 +835,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
 }
 - (BOOL)tearDown {
     BOOL released=YES;
+    [[MWWorkspaceHost sharedHost] unregisterSession:self bundleIdentifier:self.bundleIdentifier];
     [_backgroundLease invalidate]; _backgroundLease=nil; _keepAliveRequested=NO;
     [MWKeyboardFocus.shared unregisterGuest:self.sceneIdentifier];
     if([MWKeyboardFocus.shared hasPendingCleanup]) released=NO;
@@ -748,7 +865,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
             MWLog(@"guest.cleanup_failed",@{@"scene":self.sceneIdentifier,@"reason":exception.reason ?: @"unknown"});
         }
     }
-    _scene=nil; _process=nil;
+    _scene=nil; _process=nil; _workspace=nil; _launchIdentity=nil;
     [_inputEnvironment invalidate]; _inputEnvironment=nil;
     _cleanupFailed=_cleanupFailed || !released;
     return !_cleanupFailed;

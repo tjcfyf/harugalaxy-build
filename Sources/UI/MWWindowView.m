@@ -316,6 +316,13 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
         if(view && view.active && !view->_hostHidden && !view.hidden && !view.window.rootViewController.presentedViewController)
             [view.session refreshKeyboardFocusInWindow:view.window];
     };
+    _session.contentViewChangedHandler=^(UIView *content){
+        MWWindowView *view=weakSelf;
+        if(!view || view->_model.state==MWWindowClosed) return;
+        [view attachGuestContentView:content reason:@"scene_replaced"];
+        if(view.active && !view->_hostHidden && !view.hidden && !view.window.rootViewController.presentedViewController)
+            [view.session requestKeyboardFocusInWindow:view.window];
+    };
     [self setNeedsLayout]; [self layoutIfNeeded];
     [_session updateSize:_logicalSize orientation:[self guestOrientation] safeAreaInsets:[self guestSafeInsets]];
     [_session startWithSize:_logicalSize completion:^(NSError *error) {
@@ -323,18 +330,22 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
         if(!view || view->_model.state==MWWindowClosed) return;
         if(error) { [view failed:error]; return; }
         if(!MWWindowApply(&view->_model,MWEventReady)) return;
-        UIView *content=view.session.contentView;
-        [view->_guestView removeFromSuperview]; view->_guestView=content;
-        view->_guestHost.guestView=content;
-        if (view.isInterviewAssistant) [view->_guestHost allowAssistantBackdrop];
-        [view setNeedsLayout]; [view layoutIfNeeded];
-        [view logContentGeometry:@"attached"];
+        [view attachGuestContentView:view.session.contentView reason:@"attached"];
         [view updateStatus:nil];
         if(view->_parkWhenReady) { view->_parkWhenReady=NO; [view park]; }
         if(view.stateHandler) view.stateHandler();
         if(view.active && !view->_hostHidden && !view.hidden && !view.window.rootViewController.presentedViewController)
             [view.session requestKeyboardFocusInWindow:view.window];
     }];
+}
+- (void)attachGuestContentView:(UIView *)content reason:(NSString *)reason {
+    if(!content || _model.state!=MWWindowVisible) return;
+    [_guestView removeFromSuperview]; _guestView=content;
+    _guestHost.guestView=content;
+    if (self.isInterviewAssistant) [_guestHost allowAssistantBackdrop];
+    [self setNeedsLayout]; [self layoutIfNeeded];
+    [_guestHost setNeedsLayout]; [_guestHost layoutIfNeeded];
+    [self logContentGeometry:reason];
 }
 - (void)failed:(NSError *)error {
     [self unpark];

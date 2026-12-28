@@ -9,6 +9,7 @@
 @property(nonatomic,copy) void (^closeProgressHandler)(void);
 @property(nonatomic,copy) void (^presentationGeometryHandler)(void);
 @property(nonatomic,copy) void (^startupStatusHandler)(NSString *status);
+@property(nonatomic,copy) void (^contentViewChangedHandler)(UIView *contentView);
 - (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)startWithSize:(CGSize)size completion:(void (^)(NSError *error))completion;
 - (void)updateSize:(CGSize)size orientation:(UIInterfaceOrientation)orientation safeAreaInsets:(UIEdgeInsets)insets;

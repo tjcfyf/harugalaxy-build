@@ -104,6 +104,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     BOOL _resetInProgress;
     BOOL _prelaunchSceneAttempted;
     BOOL _launchActivationPending;
+    NSUInteger _clientSettingsDiffLogCount;
     RBSProcessIdentity *_launchIdentity;
     __weak id _workspace;
 }
@@ -346,7 +347,13 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         (!applicationSpecificationClass || [specification isKindOfClass:applicationSpecificationClass]);
     id resolvedSpecification=usableSpecification ? specification : [PrivClass(UIApplicationSceneSpecification) specification];
     FBSMutableSceneDefinition *definition=[PrivClass(FBSMutableSceneDefinition) definition];
-    definition.identity=[PrivClass(FBSSceneIdentity) identityForIdentifier:identifier];
+    id sceneIdentity=nil;
+    Class identityClass=PrivClass(FBSSceneIdentity);
+    SEL identityWithWorkspace=NSSelectorFromString(@"identityForIdentifier:workspaceIdentifier:");
+    if(identityClass && [identityClass respondsToSelector:identityWithWorkspace])
+        sceneIdentity=((id(*)(id,SEL,id,id))objc_msgSend)(identityClass,identityWithWorkspace,identifier,@"FBSceneManager");
+    if(!sceneIdentity) sceneIdentity=[identityClass identityForIdentifier:identifier];
+    definition.identity=sceneIdentity;
     definition.clientIdentity=[PrivClass(FBSSceneClientIdentity) identityForProcessIdentity:identity];
     definition.specification=resolvedSpecification;
     FBSMutableSceneParameters *parameters=[PrivClass(FBSMutableSceneParameters) parametersForSpecification:resolvedSpecification];
@@ -570,6 +577,15 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
 }
 - (void)scene:(id)scene didUpdateClientSettingsWithDiff:(id)diff oldClientSettings:(id)old transitionContext:(id)context {
     (void)diff; (void)old; (void)context;
+    if(_clientSettingsDiffLogCount<12 && scene==_scene) {
+        _clientSettingsDiffLogCount++;
+        id clientSettings=MWRuntimeObjectValue(scene,@"clientSettings");
+        MWLog(@"guest.client_settings_diff",@{@"bundle":self.bundleIdentifier,@"ordinal":@(_clientSettingsDiffLogCount),
+            @"interfaceOrientation":MWRuntimeIntegerValue(clientSettings,@"interfaceOrientation") ?: @(-1),
+            @"statusBarStyle":MWRuntimeIntegerValue(clientSettings,@"statusBarStyle") ?: @(-1),
+            @"systemInputActive":MWRuntimeIntegerValue(clientSettings,@"systemInputActive") ?: @(-1),
+            @"supportedInterfaceOrientations":MWRuntimeIntegerValue(clientSettings,@"supportedInterfaceOrientations") ?: @(-1)});
+    }
     MWGuestOrientationObservation observation=MWSceneOrientationObservation(scene);
     __weak typeof(self) weakSelf=self;
     dispatch_async(dispatch_get_main_queue(),^{

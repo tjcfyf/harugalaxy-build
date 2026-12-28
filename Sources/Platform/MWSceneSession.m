@@ -103,6 +103,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     MWGuestLaunchGate _launchGate;
     BOOL _resetInProgress;
     BOOL _prelaunchSceneAttempted;
+    BOOL _launchActivationPending;
     RBSProcessIdentity *_launchIdentity;
     __weak id _workspace;
 }
@@ -324,7 +325,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     NSNumber *before=MWRuntimeIntegerValue(settings,@"deactivationReasons");
     @try {
         [_scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
-            settings.deactivationReasons=settings.deactivationReasons & ~(1ULL<<5);
+            settings.deactivationReasons=0;
         }];
         NSNumber *after=MWRuntimeIntegerValue(MWRuntimeObjectValue(_scene,@"settings"),@"deactivationReasons");
         MWLog(@"guest.launch_activation_sent",@{@"why":why ?: @"unknown",@"bundle":self.bundleIdentifier,

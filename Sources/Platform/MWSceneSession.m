@@ -264,27 +264,15 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
             @"reason":@"layers_present",@"layerCount":@(layerCount)});
         return;
     }
-    MWLog(@"guest.handshake_scene_refresh_begin",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+    // Keep the scene published during launch: destroying and recreating it
+    // after the guest has already adopted it as its main scene would detach
+    // the window the guest is about to bind. The launch activation settings
+    // diff (see scheduleLaunchActivation) is what lets legacy guests attach.
+    MWLog(@"guest.handshake_scene_preserved",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+        @"launchActivationPending":@(_launchActivationPending),
+        @"reasons":MWRuntimeIntegerValue(MWRuntimeObjectValue(_scene,@"settings"),@"deactivationReasons") ?: @(-1),
         @"workspace":MWWorkspaceSnapshot(workspace)});
-    [self discardBlankSceneForAdoption];
-    NSError *error=nil;
-    FBScene *scene=[self createGuestSceneWithIdentifier:self.sceneIdentifier specification:nil initialClientSettings:nil error:&error];
-    if(!scene) {
-        MWLog(@"guest.handshake_scene_refresh_failed",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
-            @"error":MWErrorFields(error),@"workspace":MWWorkspaceSnapshot(workspace)});
-        return;
-    }
-    if(![self adoptScene:scene]) {
-        MWLog(@"guest.handshake_scene_refresh_adopt_failed",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier});
-        @try { [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneIdentifier withTransitionContext:nil]; }
-        @catch(NSException *exception) { (void)exception; }
-        _scene=nil;
-        return;
-    }
-    MWLog(@"guest.handshake_scene_refreshed",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
-        @"workspace":MWWorkspaceSnapshot(workspace)});
-    if(self.contentViewChangedHandler) self.contentViewChangedHandler(_presenter.presentationView);
-    [self observeRendering:@"handshake_refreshed"];
+    [self observeRendering:@"handshake_preserved"];
 }
 
 - (UIMutableApplicationSceneSettings *)newGuestSceneSettings {
@@ -302,7 +290,48 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     settings.peripheryInsets=UIEdgeInsetsZero;
     [self applySafeInsets:settings];
     settings.statusBarDisabled=YES;
+    // SpringBoard publishes a launching scene as foreground-inactive with
+    // systemAnimation (reason 5) and clears that reason once the launch
+    // transition finishes. Legacy apps (no scene manifest) rely on that
+    // inactive -> active lifecycle diff to bind their UIWindow to the scene;
+    // publishing such a scene already active leaves them with zero layers.
+    if(![self applicationAdoptsScenes] && _visible) {
+        settings.deactivationReasons=(1ULL<<5);
+        _launchActivationPending=YES;
+    }
     return settings;
+}
+- (BOOL)applicationAdoptsScenes {
+    return [_applicationProfile[@"sceneManifest"] isEqual:@"present"];
+}
+- (void)scheduleLaunchActivation {
+    if(_closed || _nativeCompletion || !_scene || [self applicationAdoptsScenes] || !_launchActivationPending) return;
+    _launchActivationPending=NO;
+    NSUInteger generation=_generation;
+    __weak typeof(self) weakSelf=self;
+    MWLog(@"guest.launch_activation_scheduled",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+        @"delay":@0.45,@"reasons":MWRuntimeIntegerValue(MWRuntimeObjectValue(_scene,@"settings"),@"deactivationReasons") ?: @(-1)});
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        MWSceneSession *session=weakSelf;
+        if(!session || session->_closed || session->_nativeCompletion || session->_generation!=generation || !session->_scene) return;
+        if(!session->_visible) return;
+        [session clearLaunchDeactivation:@"after_launch"];
+    });
+}
+- (void)clearLaunchDeactivation:(NSString *)why {
+    if(_closed || _nativeCompletion || !_scene) return;
+    id settings=MWRuntimeObjectValue(_scene,@"settings");
+    NSNumber *before=MWRuntimeIntegerValue(settings,@"deactivationReasons");
+    @try {
+        [_scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            settings.deactivationReasons=settings.deactivationReasons & ~(1ULL<<5);
+        }];
+        NSNumber *after=MWRuntimeIntegerValue(MWRuntimeObjectValue(_scene,@"settings"),@"deactivationReasons");
+        MWLog(@"guest.launch_activation_sent",@{@"why":why ?: @"unknown",@"bundle":self.bundleIdentifier,
+            @"scene":self.sceneIdentifier,@"before":before ?: @(-1),@"after":after ?: @(-1)});
+    } @catch(NSException *exception) {
+        MWLog(@"guest.launch_activation_failed",@{@"why":why ?: @"unknown",@"reason":exception.reason ?: @"unknown"});
+    }
 }
 - (FBScene *)createGuestSceneWithIdentifier:(NSString *)identifier specification:(id)specification initialClientSettings:(id)initialClientSettings error:(NSError **)error {
     RBSProcessIdentity *identity=_process ? _process.identity : _launchIdentity;
@@ -478,6 +507,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         [self updateBackgroundLease];
         [MWKeyboardFocus.shared registerGuest:self.sceneIdentifier processIdentifier:_process.pid scene:_scene];
         MWLog(@"guest.presenter_ready",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,@"pid":@(_process.pid),@"note":@"presenter object only; first frame not observed"});
+        [self scheduleLaunchActivation];
         _transaction=nil;
         void (^completion)(NSError *)=_completion; _completion=nil;
         if(completion) completion(nil);
@@ -603,6 +633,10 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         @"width":@(_size.width),@"height":@(_size.height),
         @"clientHandle":MWRuntimeObjectValue(_scene,@"clientHandle") ? NSStringFromClass([MWRuntimeObjectValue(_scene,@"clientHandle") class]) : @"nil",
         @"clientBundle":MWRuntimeObjectValue(MWRuntimeObjectValue(_scene,@"clientHandle"),@"bundleIdentifier") ?: @"unavailable",
+        @"clientLegacyProcess":MWRuntimeObjectValue(MWRuntimeObjectValue(_scene,@"clientHandle"),@"legacyProcess") ? NSStringFromClass([MWRuntimeObjectValue(MWRuntimeObjectValue(_scene,@"clientHandle"),@"legacyProcess") class]) : @"nil",
+        @"clientProcessHandle":MWRuntimeObjectValue(MWRuntimeObjectValue(_scene,@"clientHandle"),@"processHandle") ? NSStringFromClass([MWRuntimeObjectValue(MWRuntimeObjectValue(_scene,@"clientHandle"),@"processHandle") class]) : @"nil",
+        @"sceneWorkspaceIdentifier":MWRuntimeObjectValue(_scene,@"workspaceIdentifier") ?: @"nil",
+        @"deactivationReasons":MWRuntimeIntegerValue(MWRuntimeObjectValue(_scene,@"settings"),@"deactivationReasons") ?: @(-1),
         @"hostScene":MWWorkspaceSceneSnapshot(MWRuntimeIvarObject(_scene,"_client")),
         @"workspace":MWWorkspaceSnapshot(_workspace),@"sceneManager":MWSceneManagerSnapshot()};
 }
@@ -779,6 +813,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     @try {
         [_scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) { settings.foreground=visible; }];
         if(visible) [_presenter activate]; else [_presenter deactivate];
+        if(visible && ![self applicationAdoptsScenes] && !_launchActivationPending) [self clearLaunchDeactivation:@"became_visible"];
     } @catch(NSException *exception) {
         [self fail:MWError(20,[NSString stringWithFormat:@"更新窗口状态失败：%@",exception.reason])];
     }

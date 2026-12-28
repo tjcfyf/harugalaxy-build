@@ -203,7 +203,9 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         [self applyDeviceOrientation:settings];
         settings.level=1;
         settings.canShowAlerts=YES;
-        settings.persistenceIdentifier=self.sceneIdentifier;
+        // Keep persistence independent from the shared default scene identity,
+        // matching FrontBoardAppLauncher so saved state cannot hijack a guest.
+        settings.persistenceIdentifier=NSUUID.UUID.UUIDString;
         settings.peripheryInsets=UIEdgeInsetsZero;
         [self applySafeInsets:settings];
         settings.statusBarDisabled=YES;

@@ -64,7 +64,7 @@ NSDictionary *MWWorkspaceSnapshot(id workspace) {
         if([sceneMap isKindOfClass:NSDictionary.class]) {
             NSMutableArray *sceneHosts=[NSMutableArray array];
             for(id key in sceneMap) {
-                NSDictionary *host=[MWWorkspaceSceneSnapshot(sceneMap[key]) mutableCopy];
+                NSMutableDictionary *host=[MWWorkspaceSceneSnapshot(sceneMap[key]) mutableCopy];
                 host[@"identifier"]=key;
                 [sceneHosts addObject:[host copy]];
                 if(sceneHosts.count>=4) break;

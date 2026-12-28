@@ -143,8 +143,8 @@ static BOOL MWWorkspaceHostBootstrapWithDelegate(id process,SEL _cmd,id delegate
             return NO;
         }
         if(objc_getAssociatedObject(workspace,&MWWorkspaceHostAssociationKey)==self) return YES;
-        if([workspace respondsToSelector:@selector(setDelegate:)]) {
-            [workspace setDelegate:self];
+        if([workspace respondsToSelector:NSSelectorFromString(@"setDelegate:")]) {
+            ((void(*)(id,SEL,id))objc_msgSend)(workspace,NSSelectorFromString(@"setDelegate:"),self);
             objc_setAssociatedObject(workspace,&MWWorkspaceHostAssociationKey,self,OBJC_ASSOCIATION_ASSIGN);
             MWLog(@"guest.workspace_delegate_set",@{@"bundle":bundle ?: @"none",@"reason":reason ?: @"unknown",
                 @"workspace":MWWorkspaceSnapshot(workspace)});

@@ -21,6 +21,25 @@ static BOOL MWDiagnosticGetter(id object,SEL selector,char expected) {
     char result[128]={0}; method_getReturnType(method,result,sizeof(result));
     return MWObjCTypeMatches(result,expected);
 }
+id MWRuntimeIvarObject(id object,const char *name) {
+    @try {
+        if(!object) return nil;
+        Ivar ivar=class_getInstanceVariable(object_getClass(object),name);
+        return ivar ? object_getIvar(object,ivar) : nil;
+    } @catch(NSException *exception) { (void)exception; return nil; }
+}
+id MWRuntimeIvarBoolean(id object,const char *name) {
+    @try {
+        if(!object) return @"unavailable";
+        Ivar ivar=class_getInstanceVariable(object_getClass(object),name);
+        if(!ivar) return @"unavailable";
+        const char *type=ivar_getTypeEncoding(ivar);
+        if(!type) return @"unavailable";
+        char c=type[0]=='r' && type[1] ? type[1] : type[0];
+        BOOL value=(c=='B' || c=='c') ? *(BOOL *)((char *)(__bridge void *)object+ivar_getOffset(ivar)) : NO;
+        return @(value);
+    } @catch(NSException *exception) { (void)exception; return @"exception"; }
+}
 id MWRuntimeObjectValue(id object,NSString *name) {
     @try {
         SEL selector=NSSelectorFromString(name);

@@ -523,12 +523,16 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         if(![keyboard boolValue] && ![proxy boolValue]) nonKeyboard++;
     }
     return @{@"sceneValid":MWRuntimeBoolValue(_scene,@"isValid"),@"legacyScene":MWRuntimeBoolValue(_scene,@"_isLegacy"),
+        @"legacyIvar":MWRuntimeIvarBoolean(_scene,"_legacy"),@"activeIvar":MWRuntimeIvarBoolean(_scene,"_active"),
         @"contentState":MWRuntimeIntegerValue(_scene,@"contentState"),@"clientConnectionObserved":@(_clientConnectionObserved),
         @"layerCount":list ? @(list.count) : @"unavailable",
         @"nonKeyboardLayerCount":list && typesKnown ? @(nonKeyboard) : @"unavailable",
         @"presenterActive":MWRuntimeBoolValue(_presenter,@"isActive"),@"presenterHosting":MWRuntimeBoolValue(_presenter,@"isHosting"),
         @"foreground":MWSceneForeground(MWRuntimeObjectValue(_scene,@"settings")),@"visibleRequested":@(_visible),
         @"width":@(_size.width),@"height":@(_size.height),
+        @"clientHandle":MWRuntimeObjectValue(_scene,@"clientHandle") ? NSStringFromClass([MWRuntimeObjectValue(_scene,@"clientHandle") class]) : @"nil",
+        @"clientBundle":MWRuntimeObjectValue(MWRuntimeObjectValue(_scene,@"clientHandle"),@"bundleIdentifier") ?: @"unavailable",
+        @"hostScene":MWWorkspaceSceneSnapshot(MWRuntimeIvarObject(_scene,"_client")),
         @"workspace":MWWorkspaceSnapshot(_workspace),@"sceneManager":MWSceneManagerSnapshot()};
 }
 - (void)observeRendering:(NSString *)reason {

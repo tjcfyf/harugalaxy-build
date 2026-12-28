@@ -4,6 +4,8 @@
 // or text/clipboard/responder contents.
 FOUNDATION_EXPORT NSDictionary *MWRuntimeMethodSnapshot(id object,NSString *selector);
 FOUNDATION_EXPORT id MWRuntimeObjectValue(id object,NSString *selector);
+FOUNDATION_EXPORT id MWRuntimeIvarObject(id object,const char *name);
+FOUNDATION_EXPORT id MWRuntimeIvarBoolean(id object,const char *name);
 FOUNDATION_EXPORT id MWRuntimeBoolValue(id object,NSString *selector);
 FOUNDATION_EXPORT id MWRuntimeInsetsValue(id object,NSString *selector);
 FOUNDATION_EXPORT id MWRuntimeIntegerValue(id object,NSString *selector);

@@ -34,6 +34,12 @@ static void MWSetIvarObjectDescription(NSMutableDictionary *values,id object,con
         else values[key]=NSStringFromClass([value class]);
     } @catch(NSException *exception) { (void)exception; }
 }
+static id MWIvarObject(id object,const char *name) {
+    @try {
+        Ivar ivar=class_getInstanceVariable(object_getClass(object),name);
+        return ivar ? object_getIvar(object,ivar) : nil;
+    } @catch(NSException *exception) { (void)exception; return nil; }
+}
 static void MWSetIvarKeys(NSMutableDictionary *values,id object,const char *name,NSString *key) {
     @try {
         Ivar ivar=class_getInstanceVariable(object_getClass(object),name);
@@ -58,11 +64,42 @@ NSDictionary *MWWorkspaceSnapshot(id workspace) {
         MWSetIvarObjectDescription(values,workspace,"_workspaceServiceInjector",@"serviceInjector");
         MWSetIvarKeys(values,workspace,"_lock_identifierToSceneMap",@"sceneKeys");
         MWSetIvarKeys(values,workspace,"_lock_pendedRequests",@"pendedRequests");
+        MWSetIvarObjectDescription(values,workspace,"_lock_waitForConnectBlocks",@"waitForConnectBlocks");
         id process=MWRuntimeObjectValue(workspace,@"process");
         values[@"pid"]=MWRuntimeIntegerValue(process,@"pid");
         values[@"bundle"]=MWRuntimeObjectValue(process,@"bundleIdentifier") ?: @"none";
         id delegate=MWRuntimeObjectValue(workspace,@"delegate");
         values[@"delegate"]=delegate ? NSStringFromClass([delegate class]) : @"nil";
+    } @catch(NSException *exception) {
+        values[@"exception"]=exception.reason ?: @"unknown";
+    }
+    return [values copy];
+}
+
+NSDictionary *MWWorkspaceSceneSnapshot(id sceneHost) {
+    if(!sceneHost) return @{@"present":@NO};
+    NSMutableDictionary *values=[NSMutableDictionary dictionaryWithObject:@YES forKey:@"present"];
+    @try {
+        values[@"class"]=NSStringFromClass([sceneHost class]);
+        MWSetIvarBoolean(values,sceneHost,"_lock_sentSceneCreate",@"sentSceneCreate");
+        MWSetIvarBoolean(values,sceneHost,"_fromRemnant",@"fromRemnant");
+        MWSetIvarBoolean(values,sceneHost,"_lock_invalidated",@"lockInvalidated");
+        MWSetIvarBoolean(values,sceneHost,"_queue_invalidated",@"queueInvalidated");
+        MWSetIvarBoolean(values,sceneHost,"_queue_sentInvalidation",@"queueSentInvalidation");
+        MWSetIvarBoolean(values,sceneHost,"_queue_activityMode",@"activityMode");
+        MWSetIvarObjectDescription(values,sceneHost,"_lock_sceneCreatedBlocks",@"sceneCreatedBlocks");
+        MWSetIvarObjectDescription(values,sceneHost,"_agentSessions",@"agentSessions");
+        MWSetIvarObjectDescription(values,sceneHost,"_hostAgent",@"hostAgent");
+        Ivar lifecycleIvar=class_getInstanceVariable(object_getClass(sceneHost),"_lock_lifecycleState");
+        if(lifecycleIvar) values[@"lifecycleState"]=@(*(unsigned char *)((char *)(__bridge void *)sceneHost+ivar_getOffset(lifecycleIvar)));
+        Ivar assertionIvar=class_getInstanceVariable(object_getClass(sceneHost),"_queue_assertionState");
+        if(assertionIvar) values[@"assertionState"]=@(*(unsigned char *)((char *)(__bridge void *)sceneHost+ivar_getOffset(assertionIvar)));
+        Ivar inFlightLifecycle=class_getInstanceVariable(object_getClass(sceneHost),"_queue_inFlightLifecycleEvents");
+        if(inFlightLifecycle) values[@"inFlightLifecycleEvents"]=@(*(unsigned long long *)((char *)(__bridge void *)sceneHost+ivar_getOffset(inFlightLifecycle)));
+        Ivar inFlightUpdate=class_getInstanceVariable(object_getClass(sceneHost),"_queue_inFlightUpdateEvents");
+        if(inFlightUpdate) values[@"inFlightUpdateEvents"]=@(*(unsigned long long *)((char *)(__bridge void *)sceneHost+ivar_getOffset(inFlightUpdate)));
+        Ivar hostIvar=class_getInstanceVariable(object_getClass(sceneHost),"_host");
+        if(hostIvar) { id host=object_getIvar(sceneHost,hostIvar); values[@"host"]=host ? NSStringFromClass([host class]) : @"nil"; }
     } @catch(NSException *exception) {
         values[@"exception"]=exception.reason ?: @"unknown";
     }

@@ -25,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 FOUNDATION_EXPORT NSDictionary *MWWorkspaceSnapshot(id _Nullable workspace);
+FOUNDATION_EXPORT NSDictionary *MWWorkspaceSceneSnapshot(id _Nullable sceneHost);
 FOUNDATION_EXPORT NSDictionary *MWSceneManagerSnapshot(void);
 
 NS_ASSUME_NONNULL_END

@@ -102,6 +102,7 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     RBSProcessHandle *_ownedProcessForUserClose;
     MWGuestLaunchGate _launchGate;
     BOOL _resetInProgress;
+    BOOL _prelaunchSceneAttempted;
     RBSProcessIdentity *_launchIdentity;
     __weak id _workspace;
 }
@@ -179,6 +180,13 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
                 [strongSelf attachProcess:identity];
             });
         }];
+        SEL addObserver=NSSelectorFromString(@"addObserver:");
+        if([_transaction respondsToSelector:addObserver]) {
+            ((void(*)(id,SEL,id))objc_msgSend)(_transaction,addObserver,self);
+            MWLog(@"guest.launch_observer_added",@{@"bundle":self.bundleIdentifier,@"generation":@(generation)});
+        } else {
+            MWLog(@"guest.launch_observer_unavailable",@{@"bundle":self.bundleIdentifier,@"generation":@(generation)});
+        }
         [_transaction begin];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             MWSceneSession *strongSelf=weakSelf;
@@ -190,6 +198,50 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
     }
 }
 
+// Legacy apps (no UIApplicationSceneManifest) create their UIWindow before
+// -finishedLaunching completes. SpringBoard publishes their window scene while
+// the process is still launching; a scene created only after the launch
+// transaction completes arrives too late and the guest keeps an unhosted
+// screen-based window (white content, zero scene layers).
+- (void)transaction:(id)transaction willLaunchProcess:(id)process {
+    if(transaction!=_transaction || !process) return;
+    NSUInteger generation=_generation;
+    MWLog(@"guest.process_will_launch",@{@"bundle":self.bundleIdentifier,@"generation":@(generation),
+        @"pid":MWRuntimeIntegerValue(process,@"pid")});
+    dispatch_async(dispatch_get_main_queue(),^{
+        MWSceneSession *session=self;
+        if(!session || session->_closed || session->_generation!=generation || !session->_completion) return;
+        [session prepareSceneDuringLaunch:process];
+    });
+}
+- (void)prepareSceneDuringLaunch:(id)process {
+    if(_closed || _scene || _prelaunchSceneAttempted) return;
+    _prelaunchSceneAttempted=YES;
+    BOOL hasManifest=[_applicationProfile[@"sceneManifest"] isEqual:@"present"];
+    NSInteger configurations=[_applicationProfile[@"sceneConfigurationsPresent"] integerValue];
+    if(hasManifest && configurations>0) {
+        MWLog(@"guest.prelaunch_scene_skipped",@{@"bundle":self.bundleIdentifier,@"reason":@"scene_manifest"});
+        return;
+    }
+    [[MWWorkspaceHost sharedHost] attachToProcess:process reason:@"willLaunchProcess"];
+    NSError *error=nil;
+    FBScene *scene=[self createGuestSceneWithIdentifier:self.sceneIdentifier specification:nil initialClientSettings:nil error:&error];
+    if(!scene) {
+        MWLog(@"guest.prelaunch_scene_failed",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+            @"error":MWErrorFields(error),@"workspace":MWWorkspaceSnapshot(MWRuntimeObjectValue(process,@"workspace"))});
+        return;
+    }
+    if(![self adoptScene:scene]) {
+        MWLog(@"guest.prelaunch_scene_adopt_failed",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier});
+        @try { [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneIdentifier withTransitionContext:nil]; }
+        @catch(NSException *exception) { (void)exception; }
+        _scene=nil;
+        return;
+    }
+    MWLog(@"guest.prelaunch_scene_created",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+        @"pid":MWRuntimeIntegerValue(process,@"pid"),@"workspace":MWWorkspaceSnapshot(MWRuntimeObjectValue(process,@"workspace")),
+        @"sceneManager":MWSceneManagerSnapshot()});
+}
 - (UIMutableApplicationSceneSettings *)newGuestSceneSettings {
     UIMutableApplicationSceneSettings *settings=[PrivClass(UIMutableApplicationSceneSettings) new];
     settings.displayConfiguration=UIScreen.mainScreen.displayConfiguration;
@@ -376,6 +428,8 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
 }
 - (void)resetBeforeHosting {
     _resetInProgress=YES; ++_generation; // Invalidate the first launch deadline.
+    if(_scene) [self discardBlankSceneForAdoption];
+    _prelaunchSceneAttempted=NO;
     [_transaction setCompletionBlock:nil]; _transaction=nil;
     if(self.startupStatusHandler) self.startupStatusHandler(@"正在结束原应用播放…\n随后重新打开小窗");
     __weak typeof(self) weakSelf=self;

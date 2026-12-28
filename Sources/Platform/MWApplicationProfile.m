@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static BOOL MWProfileMethod(id object,SEL selector,const char *args) {
     if(!object || ![object respondsToSelector:selector]) return NO;
@@ -38,13 +39,57 @@ NSDictionary *MWApplicationProfile(NSString *bundle) {
         SEL info=NSSelectorFromString(@"objectForInfoDictionaryKey:ofClass:");
         if(!MWProfileMethod(proxy,info,"@#")) { result[@"reason"]=@"plist_accessor_unavailable"; return result; }
         id manifest=MWProfileValue(proxy,@"UIApplicationSceneManifest",NSDictionary.class);
+        NSURL *bundleURL=MWRuntimeObjectValue(proxy,@"bundleURL");
+        if(![bundleURL isKindOfClass:NSURL.class] || !bundleURL.isFileURL)
+            bundleURL=MWRuntimeObjectValue(proxy,@"_bundleURL");
+        NSDictionary *directPlist=nil;
+        if([bundleURL isKindOfClass:NSURL.class] && bundleURL.isFileURL) {
+            NSDictionary *candidate=[NSDictionary dictionaryWithContentsOfURL:[bundleURL URLByAppendingPathComponent:@"Info.plist"]];
+            if([candidate isKindOfClass:NSDictionary.class] && [candidate[@"CFBundleIdentifier"] isEqual:bundle])
+                directPlist=candidate;
+        }
         result[@"metadataAvailable"]=@YES;
+        result[@"directPlist"]=@(directPlist!=nil);
+        if(directPlist) {
+            id directManifest=directPlist[@"UIApplicationSceneManifest"];
+            result[@"directSceneManifest"]=[directManifest isKindOfClass:NSDictionary.class] ? @"present" : @"absent";
+            result[@"directSceneConfigurations"]=@([directManifest isKindOfClass:NSDictionary.class] &&
+                [directManifest[@"UISceneConfigurations"] isKindOfClass:NSDictionary.class]);
+            result[@"directSceneConfigurationNames"]=[directManifest isKindOfClass:NSDictionary.class] &&
+                [directManifest[@"UISceneConfigurations"] isKindOfClass:NSDictionary.class] ?
+                ((NSDictionary *)directManifest[@"UISceneConfigurations"]).allKeys : @[];
+            result[@"directVersion"]=MWProfileString(directPlist[@"CFBundleShortVersionString"]);
+            result[@"directMinimumOS"]=MWProfileString(directPlist[@"MinimumOSVersion"]);
+            result[@"directExecutable"]=MWProfileString(directPlist[@"CFBundleExecutable"]);
+            result[@"directSDK"]=MWProfileString(directPlist[@"DTSDKName"]);
+            result[@"directPlatform"]=MWProfileString(directPlist[@"DTPlatformName"]);
+            result[@"directCanvasDefinitions"]=directPlist[@"UIApplicationCanvasDefinitions"] ? @"present" : @"absent";
+            result[@"directPrincipalClass"]=MWProfileString(directPlist[@"NSPrincipalClass"]);
+            NSString *exec=directPlist[@"CFBundleExecutable"];
+            if([exec isKindOfClass:NSString.class]) {
+                NSString *execPath=[[bundleURL URLByAppendingPathComponent:exec] path];
+                struct stat st;
+                if(execPath && stat(execPath.fileSystemRepresentation,&st)==0 && S_ISREG(st.st_mode))
+                    result[@"directExecutableBytes"]=@((long long)st.st_size);
+            }
+            NSArray *frameworks=[NSFileManager.defaultManager contentsOfDirectoryAtPath:
+                [bundleURL.path stringByAppendingPathComponent:@"Frameworks"] error:nil];
+            if([frameworks isKindOfClass:NSArray.class]) {
+                NSMutableArray *names=[NSMutableArray array];
+                for(NSString *name in frameworks) {
+                    if(names.count>=32) break;
+                    if([name isKindOfClass:NSString.class]) [names addObject:name];
+                }
+                result[@"directFrameworks"]=names;
+            }
+            if([directManifest isKindOfClass:NSDictionary.class]) manifest=directManifest;
+        }
         result[@"sceneManifest"]=[manifest isKindOfClass:NSDictionary.class] ? @"present" : @"absent";
         id multiple=[manifest isKindOfClass:NSDictionary.class] ? manifest[@"UIApplicationSupportsMultipleScenes"] : nil;
         result[@"supportsMultipleScenes"]=[multiple isKindOfClass:NSNumber.class] ? multiple : @"not_declared";
         result[@"sceneConfigurationsPresent"]=@([manifest isKindOfClass:NSDictionary.class] &&
             [manifest[@"UISceneConfigurations"] isKindOfClass:NSDictionary.class]);
-        result[@"minimumOS"]=MWProfileString(MWProfileValue(proxy,@"MinimumOSVersion",NSString.class));
+        result[@"minimumOS"]=directPlist ? MWProfileString(directPlist[@"MinimumOSVersion"]) : MWProfileString(MWProfileValue(proxy,@"MinimumOSVersion",NSString.class));
         id fullscreen=MWProfileValue(proxy,@"UIRequiresFullScreen",NSNumber.class);
         result[@"requiresFullScreen"]=[fullscreen isKindOfClass:NSNumber.class] ? fullscreen : @"not_declared";
         id orientations=MWProfileValue(proxy,@"UISupportedInterfaceOrientations",NSArray.class);

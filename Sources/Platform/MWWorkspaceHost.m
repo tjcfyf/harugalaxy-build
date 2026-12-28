@@ -34,12 +34,6 @@ static void MWSetIvarObjectDescription(NSMutableDictionary *values,id object,con
         else values[key]=NSStringFromClass([value class]);
     } @catch(NSException *exception) { (void)exception; }
 }
-static id MWIvarObject(id object,const char *name) {
-    @try {
-        Ivar ivar=class_getInstanceVariable(object_getClass(object),name);
-        return ivar ? object_getIvar(object,ivar) : nil;
-    } @catch(NSException *exception) { (void)exception; return nil; }
-}
 static void MWSetIvarKeys(NSMutableDictionary *values,id object,const char *name,NSString *key) {
     @try {
         Ivar ivar=class_getInstanceVariable(object_getClass(object),name);

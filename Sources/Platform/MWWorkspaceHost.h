@@ -6,6 +6,8 @@ NS_ASSUME_NONNULL_BEGIN
 @protocol MWWorkspaceSceneRequestHandling <NSObject>
 // Called on the main queue. The completion may be invoked asynchronously.
 - (void)handleWorkspaceSceneRequest:(id)options completion:(void (^)(id _Nullable scene, NSError * _Nullable error))completion;
+@optional
+- (void)workspaceDidCompleteHandshake:(id)workspace;
 @end
 
 /// Bridges guest FBWorkspace scene requests to the HaruGalaxy scene session.
@@ -22,6 +24,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)registerSession:(id<MWWorkspaceSceneRequestHandling>)session bundleIdentifier:(NSString *)bundleIdentifier;
 - (void)unregisterSession:(id<MWWorkspaceSceneRequestHandling>)session bundleIdentifier:(NSString *)bundleIdentifier;
 - (BOOL)attachToProcess:(id)process reason:(NSString *)reason;
+- (nullable id<MWWorkspaceSceneRequestHandling>)sessionForBundleIdentifier:(NSString *)bundleIdentifier;
 @end
 
 FOUNDATION_EXPORT NSDictionary *MWWorkspaceSnapshot(id _Nullable workspace);

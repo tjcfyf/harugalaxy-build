@@ -13,6 +13,7 @@
 @end
 
 static BOOL (*MWOriginalBootstrapWithDelegate)(id,SEL,id)=NULL;
+static void (*MWOriginalHandshakeWithRemnants)(id,SEL,id)=NULL;
 static char MWWorkspaceHostAssociationKey;
 
 static void MWSetIvarBoolean(NSMutableDictionary *values,id object,const char *name,NSString *key) {
@@ -59,6 +60,17 @@ NSDictionary *MWWorkspaceSnapshot(id workspace) {
         MWSetIvarKeys(values,workspace,"_lock_identifierToSceneMap",@"sceneKeys");
         MWSetIvarKeys(values,workspace,"_lock_pendedRequests",@"pendedRequests");
         MWSetIvarObjectDescription(values,workspace,"_lock_waitForConnectBlocks",@"waitForConnectBlocks");
+        id sceneMap=MWRuntimeIvarObject(workspace,"_lock_identifierToSceneMap");
+        if([sceneMap isKindOfClass:NSDictionary.class]) {
+            NSMutableArray *sceneHosts=[NSMutableArray array];
+            for(id key in sceneMap) {
+                NSDictionary *host=[MWWorkspaceSceneSnapshot(sceneMap[key]) mutableCopy];
+                host[@"identifier"]=key;
+                [sceneHosts addObject:[host copy]];
+                if(sceneHosts.count>=4) break;
+            }
+            values[@"sceneHosts"]=[sceneHosts copy];
+        }
         id process=MWRuntimeObjectValue(workspace,@"process");
         values[@"pid"]=MWRuntimeIntegerValue(process,@"pid");
         values[@"bundle"]=MWRuntimeObjectValue(process,@"bundleIdentifier") ?: @"none";
@@ -121,6 +133,23 @@ NSDictionary *MWSceneManagerSnapshot(void) {
     return [result copy];
 }
 
+static void MWWorkspaceHostHandshakeWithRemnants(id workspace,SEL _cmd,id remnants) {
+    if(MWOriginalHandshakeWithRemnants) MWOriginalHandshakeWithRemnants(workspace,_cmd,remnants);
+    @try {
+        id process=MWRuntimeObjectValue(workspace,@"process");
+        NSString *bundle=MWRuntimeObjectValue(process,@"bundleIdentifier");
+        MWLog(@"guest.workspace_handshake_completed",@{@"bundle":bundle ?: @"none",@"workspace":MWWorkspaceSnapshot(workspace)});
+        if(![bundle isKindOfClass:NSString.class] || !bundle.length) return;
+        dispatch_async(dispatch_get_main_queue(),^{
+            id<MWWorkspaceSceneRequestHandling> session=[[MWWorkspaceHost sharedHost] sessionForBundleIdentifier:bundle];
+            if([session respondsToSelector:@selector(workspaceDidCompleteHandshake:)])
+                [(id)session workspaceDidCompleteHandshake:workspace];
+        });
+    } @catch(NSException *exception) {
+        MWLog(@"guest.workspace_handshake_failed",@{@"reason":exception.reason ?: @"unknown"});
+    }
+}
+
 static BOOL MWWorkspaceHostBootstrapWithDelegate(id process,SEL _cmd,id delegate) {
     @try {
         [[MWWorkspaceHost sharedHost] attachToProcess:process reason:@"bootstrap"];
@@ -149,6 +178,16 @@ static BOOL MWWorkspaceHostBootstrapWithDelegate(id process,SEL _cmd,id delegate
         MWLog(@"guest.workspace_bridge_unavailable",@{@"class":processClass ? NSStringFromClass(processClass) : @"none",
             @"selector":NSStringFromSelector(selector)});
     }
+    Class workspaceClass=NSClassFromString(@"FBWorkspace");
+    SEL handshake=NSSelectorFromString(@"handshakeWithRemnants:");
+    Method handshakeMethod=workspaceClass ? class_getInstanceMethod(workspaceClass,handshake) : NULL;
+    if(handshakeMethod) {
+        MWOriginalHandshakeWithRemnants=(void(*)(id,SEL,id))method_getImplementation(handshakeMethod);
+        method_setImplementation(handshakeMethod,(IMP)MWWorkspaceHostHandshakeWithRemnants);
+        MWLog(@"guest.workspace_handshake_bridge_installed",@{@"class":NSStringFromClass(workspaceClass)});
+    } else {
+        MWLog(@"guest.workspace_handshake_bridge_unavailable",@{@"class":workspaceClass ? NSStringFromClass(workspaceClass) : @"none"});
+    }
 }
 - (void)registerSession:(id<MWWorkspaceSceneRequestHandling>)session bundleIdentifier:(NSString *)bundleIdentifier {
     [self install];
@@ -159,6 +198,9 @@ static BOOL MWWorkspaceHostBootstrapWithDelegate(id process,SEL _cmd,id delegate
     if(!session || !bundleIdentifier.length) return;
     id<MWWorkspaceSceneRequestHandling> current=[self.sessions objectForKey:bundleIdentifier];
     if(current==session) [self.sessions removeObjectForKey:bundleIdentifier];
+}
+- (id<MWWorkspaceSceneRequestHandling>)sessionForBundleIdentifier:(NSString *)bundleIdentifier {
+    return bundleIdentifier.length ? [self.sessions objectForKey:bundleIdentifier] : nil;
 }
 - (BOOL)attachToProcess:(id)process reason:(NSString *)reason {
     if(!process) return NO;

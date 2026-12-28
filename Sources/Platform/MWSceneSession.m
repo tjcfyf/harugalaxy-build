@@ -242,6 +242,51 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
         @"pid":MWRuntimeIntegerValue(process,@"pid"),@"workspace":MWWorkspaceSnapshot(MWRuntimeObjectValue(process,@"workspace")),
         @"sceneManager":MWSceneManagerSnapshot()});
 }
+// The legacy guest only learns about scenes after its FrontBoard workspace
+// handshake. A scene queued before the connection exists is sent by
+// FBWorkspace as soon as the connection opens, which can race the guest's
+// FBSWorkspaceScenesClient activation and be dropped; the guest then never
+// sees the scene and keeps its unhosted window (white screen). Once the
+// handshake has definitely completed, replace that prelaunch scene with a
+// fresh one so the create message is delivered after the client is live.
+- (void)workspaceDidCompleteHandshake:(id)workspace {
+    if(_closed || _nativeCompletion || !_scene || !workspace) return;
+    id sceneMap=MWRuntimeIvarObject(workspace,"_lock_identifierToSceneMap");
+    if([sceneMap isKindOfClass:NSDictionary.class] && !((NSDictionary *)sceneMap)[self.sceneIdentifier]) {
+        MWLog(@"guest.handshake_scene_ignored",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+            @"reason":@"scene_not_in_workspace"});
+        return;
+    }
+    id layers=MWRuntimeObjectValue(MWRuntimeObjectValue(_scene,@"layerManager"),@"layers");
+    NSUInteger layerCount=[layers respondsToSelector:@selector(count)] ? ((NSSet *)layers).count : 0;
+    if(layerCount>0) {
+        MWLog(@"guest.handshake_scene_refresh_skipped",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+            @"reason":@"layers_present",@"layerCount":@(layerCount)});
+        return;
+    }
+    MWLog(@"guest.handshake_scene_refresh_begin",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+        @"workspace":MWWorkspaceSnapshot(workspace)});
+    [self discardBlankSceneForAdoption];
+    NSError *error=nil;
+    FBScene *scene=[self createGuestSceneWithIdentifier:self.sceneIdentifier specification:nil initialClientSettings:nil error:&error];
+    if(!scene) {
+        MWLog(@"guest.handshake_scene_refresh_failed",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+            @"error":MWErrorFields(error),@"workspace":MWWorkspaceSnapshot(workspace)});
+        return;
+    }
+    if(![self adoptScene:scene]) {
+        MWLog(@"guest.handshake_scene_refresh_adopt_failed",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier});
+        @try { [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneIdentifier withTransitionContext:nil]; }
+        @catch(NSException *exception) { (void)exception; }
+        _scene=nil;
+        return;
+    }
+    MWLog(@"guest.handshake_scene_refreshed",@{@"bundle":self.bundleIdentifier,@"scene":self.sceneIdentifier,
+        @"workspace":MWWorkspaceSnapshot(workspace)});
+    if(self.contentViewChangedHandler) self.contentViewChangedHandler(_presenter.presentationView);
+    [self observeRendering:@"handshake_refreshed"];
+}
+
 - (UIMutableApplicationSceneSettings *)newGuestSceneSettings {
     UIMutableApplicationSceneSettings *settings=[PrivClass(UIMutableApplicationSceneSettings) new];
     settings.displayConfiguration=UIScreen.mainScreen.displayConfiguration;

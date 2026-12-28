@@ -367,15 +367,15 @@ static void four_corner_controls_and_resize(void) {
     for(int width=80;width<=900;width+=13) {
         MWRect bounds={0,0,width,300};
         MWWindowControls c=MWWindowControlRects(bounds,47,0,0);
-        MWRect parts[]={c.topLeft,c.topRight,c.bottomLeft,c.bottomRight,c.buttons[0],c.buttons[1],c.buttons[2],c.buttons[3]};
+        MWRect parts[]={c.topLeft,c.topRight,c.bottomLeft,c.bottomRight,c.buttons[0],c.buttons[1]};
         MWRect content=MWWindowContentRect(bounds,47,false);
-        for(unsigned i=0;i<8;i++) {
+        for(unsigned i=0;i<6;i++) {
             assert(parts[i].x>=0 && parts[i].y>=0 && parts[i].x+parts[i].width<=width+0.001 && parts[i].y+parts[i].height<=300);
             assert(!intersects(parts[i],content));
-            for(unsigned j=i+1;j<8;j++) assert(!intersects(parts[i],parts[j]));
+            for(unsigned j=i+1;j<6;j++) assert(!intersects(parts[i],parts[j]));
         }
         assert(c.bottomLeft.width+c.bottomRight.width==width);
-        assert(fabs((c.buttons[0].x+c.buttons[3].x+c.buttons[3].width)/2-width/2.0)<0.001);
+        assert(fabs((c.buttons[0].x+c.buttons[1].x+c.buttons[1].width)/2-width/2.0)<0.001);
     }
     MWWindowModel m=MWWindowCreate(fit); m.resizeMode=MWResizeProportional; m.aspectRatio=390.0/844;
     MWWindowReflow(&m,screen); equal_rect(m.frame,fit); // Restore/reflow must not re-expand below220pt.
@@ -390,7 +390,7 @@ static void four_corner_controls_and_resize(void) {
     assert(reachable.y>=47 && reachable.width==shortWindow.width && reachable.height==shortWindow.height);
     MWWindowControls shortControls=MWWindowControlRects((MWRect){0,0,reachable.width,reachable.height},0,0,0);
     assert(reachable.y+shortControls.topLeft.y>=47);
-    for(unsigned i=0;i<4;i++) {
+    for(unsigned i=0;i<2;i++) {
         assert(shortControls.buttons[i].y==shortControls.topLeft.y);
         assert(shortControls.buttons[i].y+shortControls.buttons[i].height<=reachable.height-MWResizeRailHeight);
     }
@@ -399,7 +399,7 @@ static void four_corner_controls_and_resize(void) {
         double inset=fmax(0,59-frame.y);
         MWWindowControls c=MWWindowControlRects((MWRect){0,0,120,height},inset,0,0);
         assert(frame.y+c.topLeft.y>=59);
-        for(unsigned i=0;i<4;i++) assert(c.buttons[i].y==c.topLeft.y && c.buttons[i].height==c.topLeft.height);
+        for(unsigned i=0;i<2;i++) assert(c.buttons[i].y==c.topLeft.y && c.buttons[i].height==c.topLeft.height);
     }
 }
 static void parked_roundtrip_and_placement(void) {
@@ -423,6 +423,22 @@ static void parked_roundtrip_and_placement(void) {
     MWWindowReflow(&m,viewport); saved=m; assert(MWWindowPark(&m,&p));
     MWRect thumbnail=MWParkedRect((MWRect){0,59,430,839},m.aspectRatio,0.5,16.0/9,0,1);
     assert(fabs(thumbnail.width/thumbnail.height-16.0/9)<0.00001);
+    MWRect safe={0,59,430,839};
+    MWRect topLeft=MWPlaceParkedRect(safe,thumbnail,0,0);
+    assert(topLeft.x==safe.x && topLeft.y==safe.y);
+    assert(topLeft.width==thumbnail.width && topLeft.height==thumbnail.height);
+    MWRect bottomRight=MWPlaceParkedRect(safe,thumbnail,1,1);
+    assert(fabs(bottomRight.x+bottomRight.width-(safe.x+safe.width))<0.001);
+    assert(fabs(bottomRight.y+bottomRight.height-(safe.y+safe.height))<0.001);
+    MWRect moved=MWPlaceParkedRect(safe,thumbnail,0.25,0.7);
+    double normalizedX=0,normalizedY=0;
+    MWParkedNormalizedOrigin(safe,moved,&normalizedX,&normalizedY);
+    assert(fabs(normalizedX-0.25)<0.0001 && fabs(normalizedY-0.7)<0.0001);
+    MWRect rotatedSafe={0,44,844,390};
+    MWRect rotated=MWPlaceParkedRect(rotatedSafe,thumbnail,normalizedX,normalizedY);
+    assert(rotated.x>=rotatedSafe.x && rotated.y>=rotatedSafe.y);
+    assert(rotated.x+rotated.width<=rotatedSafe.x+rotatedSafe.width+0.001);
+    assert(rotated.y+rotated.height<=rotatedSafe.y+rotatedSafe.height+0.001);
     assert(MWWindowUnpark(&m,&p,viewport)); equal_rect(m.frame,saved.frame);
     assert(m.resizeMode==MWResizeProportional && m.aspectRatio==saved.aspectRatio);
     assert(MWWindowPark(&m,&p));

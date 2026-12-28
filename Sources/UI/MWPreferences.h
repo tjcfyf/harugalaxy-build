@@ -18,6 +18,8 @@ FOUNDATION_EXPORT NSString *const MWPreferencesDidChangeNotification;
 - (void)saveFrame:(CGRect)frame forBundle:(NSString *)bundle viewport:(CGRect)viewport;
 - (MWResizeMode)resizeModeForBundle:(NSString *)bundle;
 - (void)saveResizeMode:(MWResizeMode)mode forBundle:(NSString *)bundle;
+- (BOOL)parkedOriginForBundle:(NSString *)bundle x:(double *)x y:(double *)y;
+- (void)saveParkedOriginForBundle:(NSString *)bundle x:(double)x y:(double)y;
 - (BOOL)compatibleCanvasForBundle:(NSString *)bundle;
 - (void)saveCompatibleCanvas:(BOOL)enabled forBundle:(NSString *)bundle;
 @end

@@ -64,7 +64,7 @@ MWRect MWProportionalViewport(MWRect viewport,double safeTop);
 MWRect MWBeginProportionalResize(MWRect start,MWRect viewport,double ratio,double safeTop);
 MWRect MWResizeAspectCornerRect(MWRect start,double dx,double dy,MWRect viewport,double ratio,bool topLeft);
 MWRect MWResizeFreeCornerRect(MWRect start,double dx,double dy,MWRect viewport,bool bottomLeft);
-typedef struct { MWRect topLeft,topRight,bottomLeft,bottomRight,buttons[4]; } MWWindowControls;
+typedef struct { MWRect topLeft,topRight,bottomLeft,bottomRight,buttons[2]; } MWWindowControls;
 MWWindowControls MWWindowControlRects(MWRect bounds,double titleInset,double leadingInset,double trailingInset);
 MWRect MWKeepShortTitleReachable(MWRect frame,MWRect viewport,double safeTop);
 typedef struct { MWRect frame; double titleInset; } MWWindowTitleLayout;
@@ -73,4 +73,6 @@ MWWindowModel MWWindowRestoreForLaunch(MWWindowModel saved,MWRect viewport);
 bool MWWindowPark(MWWindowModel *model,MWWindowParking *parking);
 bool MWWindowUnpark(MWWindowModel *model,MWWindowParking *parking,MWRect viewport);
 MWRect MWParkedRect(MWRect viewport,double contentRatio,double sizeFraction,double chosenRatio,unsigned slot,unsigned count);
+MWRect MWPlaceParkedRect(MWRect viewport,MWRect frame,double normalizedX,double normalizedY);
+void MWParkedNormalizedOrigin(MWRect viewport,MWRect frame,double *normalizedX,double *normalizedY);
 #endif

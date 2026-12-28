@@ -1,0 +1,52 @@
+name: Build HaruGalaxy tipa
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-14 lld-14 make python3 xz-utils
+          mkdir -p .toolchain
+          curl -fL --retry 3 -o .toolchain/iPhoneOS16.5.sdk.tar.xz \
+            https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz
+          tar -xJf .toolchain/iPhoneOS16.5.sdk.tar.xz -C .toolchain
+          curl -fL --retry 3 -o .toolchain/ldid \
+            https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_linux_x86_64
+          chmod +x .toolchain/ldid
+          .toolchain/ldid -h >/dev/null 2>&1 || true
+      - name: Run tests
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: make test
+      - name: Build package
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          IOS_SDK: ${{ github.workspace }}/.toolchain/iPhoneOS16.5.sdk
+          IOS_CLANG: clang-14
+          IOS_LD: ld64.lld-14
+          LDID: ${{ github.workspace }}/.toolchain/ldid
+        run: make package
+      - name: Verify package
+        working-directory: dist
+        run: |
+          cat build-report.json
+          sha256sum -c *.sha256
+      - name: Upload tipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: HaruGalaxy-tipa
+          path: |
+            dist/*.tipa
+            dist/build-report.json
+            dist/*.sha256
+          if-no-files-found: error

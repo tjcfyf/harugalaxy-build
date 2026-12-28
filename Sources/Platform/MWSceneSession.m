@@ -102,7 +102,11 @@ static MWGuestOrientationObservation MWSceneOrientationObservation(id scene) {
 - (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier {
     if((self=[super init])) {
         _bundleIdentifier=[bundleIdentifier copy];
-        _sceneIdentifier=[@"io.github.airskotex.harugalaxy.guest." stringByAppendingString:NSUUID.UUID.UUIDString];
+        // Match SpringBoard's default single-window scene identity. SwiftUI and
+        // other single-scene apps only attach their UI to this scene; an
+        // arbitrary guest identifier leaves the hosted presentation white.
+        _sceneIdentifier=_bundleIdentifier.length ? [NSString stringWithFormat:@"sceneID:%@-default",_bundleIdentifier] :
+            [@"sceneID:io.github.airskotex.harugalaxy.guest-" stringByAppendingString:NSUUID.UUID.UUIDString];
         _visible=YES; _orientation=UIInterfaceOrientationPortrait;
         _applicationProfile=MWApplicationProfile(bundleIdentifier);
         NSDictionary *values=@{@"UIInterfaceOrientationPortrait":@1,@"UIInterfaceOrientationPortraitUpsideDown":@2,

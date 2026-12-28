@@ -259,12 +259,12 @@ MWWindowControls MWWindowControlRects(MWRect bounds,double titleInset,double lea
     double width=b.width-leading-trailing,left=b.x+leading;
     double top=b.y+clamp(finite_or(titleInset,0),0,fmax(0,rail.y-b.y-MWTitleHeight));
     double height=fmin(MWTitleHeight,rail.y-top),corner=fmin(MWCornerTouchSize,width/6);
-    double gap=fmin(2,width/20);
-    double button=fmin(28,(width-2*corner-5*gap)/4),buttonX=left+(width-4*button-3*gap)/2;
+    double gap=fmin(10,width/18);
+    double button=fmin(28,(width-2*corner-3*gap)/2),buttonX=left+(width-2*button-gap)/2;
     MWWindowControls c={.topLeft={left,top,corner,height},.topRight={left+width-corner,top,corner,height},
         .bottomLeft={rail.x,rail.y,rail.width/2,rail.height},
         .bottomRight={rail.x+rail.width/2,rail.y,rail.width/2,rail.height}};
-    for(unsigned i=0;i<4;i++) c.buttons[i]=(MWRect){buttonX+i*(button+gap),top,button,height};
+    for(unsigned i=0;i<2;i++) c.buttons[i]=(MWRect){buttonX+i*(button+gap),top,button,height};
     return c;
 }
 MWRect MWKeepShortTitleReachable(MWRect frame,MWRect viewport,double safeTop) {
@@ -308,6 +308,18 @@ MWRect MWParkedRect(MWRect viewport,double contentRatio,double sizeFraction,doub
     double ratio=safe_ratio(isfinite(chosenRatio) && chosenRatio>0 ? chosenRatio : contentRatio);
     double width=fmin(maxWidth,maxHeight*ratio),height=width/ratio;
     return (MWRect){v.x+v.width-margin-width,v.y+margin+slot*(maxHeight+margin),width,height};
+}
+MWRect MWPlaceParkedRect(MWRect viewport,MWRect frame,double normalizedX,double normalizedY) {
+    MWRect v=safe_viewport(viewport);
+    double width=clamp(frame.width,1,fmax(1,v.width)),height=clamp(frame.height,1,fmax(1,v.height));
+    double x=clamp(finite_or(normalizedX,0),0,1),y=clamp(finite_or(normalizedY,0),0,1);
+    return (MWRect){v.x+x*fmax(0,v.width-width),v.y+y*fmax(0,v.height-height),width,height};
+}
+void MWParkedNormalizedOrigin(MWRect viewport,MWRect frame,double *normalizedX,double *normalizedY) {
+    MWRect v=safe_viewport(viewport);
+    double travelX=fmax(0,v.width-frame.width),travelY=fmax(0,v.height-frame.height);
+    if(normalizedX) *normalizedX=travelX>0.001 ? clamp((frame.x-v.x)/travelX,0,1) : 0;
+    if(normalizedY) *normalizedY=travelY>0.001 ? clamp((frame.y-v.y)/travelY,0,1) : 0;
 }
 MWRect MWFitAspectRect(MWRect r, MWRect viewport, double ratio) {
     MWRect v=safe_viewport(viewport); ratio=safe_ratio(ratio);

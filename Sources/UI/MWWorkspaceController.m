@@ -64,7 +64,7 @@
     _heading=[self label:@"初春星河" size:32 weight:UIFontWeightBold color:UIColor.labelColor];
     _subtitle=[self label:@"HARUGALAXY / 多窗口工作台" size:12 weight:UIFontWeightSemibold color:UIColor.secondaryLabelColor];
     _emptyTitle=[self label:@"让应用，各得其所。" size:24 weight:UIFontWeightSemibold color:UIColor.labelColor];
-    _emptyHint=[self label:@"左下 / 右上自由 · 左上 / 右下等比\n轻点边缘入口管理窗口" size:15 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+    _emptyHint=[self label:@"底部左右拖动缩放 · 挂起小窗可拖动\n轻点边缘入口管理窗口" size:15 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
     _emptyTitle.textAlignment=_emptyHint.textAlignment=NSTextAlignmentCenter; _emptyHint.numberOfLines=0;
     _add=[self button:@"plus" title:@"打开应用" action:@selector(openPicker)];
     if(@available(iOS 15.0,*)) {
@@ -195,8 +195,13 @@
     CGRect safeBounds=UIEdgeInsetsInsetRect(bounds,safe);
     for(NSUInteger i=0;i<parked.count;i++) {
         MWWindowView *window=parked[i];
+        NSString *bundle=window.application.bundleIdentifier;
         MWRect r=MWParkedRect((MWRect){safeBounds.origin.x,safeBounds.origin.y,safeBounds.size.width,safeBounds.size.height},
             window.parkedContentRatio,MWPreferences.shared.parkedSizeFraction,MWPreferences.shared.parkedAspectRatio,(unsigned)i,(unsigned)parked.count);
+        double normalizedX=0,normalizedY=0;
+        if([MWPreferences.shared parkedOriginForBundle:bundle x:&normalizedX y:&normalizedY])
+            r=MWPlaceParkedRect((MWRect){safeBounds.origin.x,safeBounds.origin.y,safeBounds.size.width,safeBounds.size.height},
+                r,normalizedX,normalizedY);
         [window placeParkedInFrame:CGRectMake(r.x,r.y,r.width,r.height)];
     }
 }

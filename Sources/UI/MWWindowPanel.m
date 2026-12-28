@@ -34,7 +34,7 @@
         _minimize=[self action:@"minus" label:@"最小化到面板" handler:^{if(weakPanel.minimizeHandler) weakPanel.minimizeHandler(bundle);}];
         _fullscreen=[self action:@"arrow.up.left.and.arrow.down.right" label:@"铺满屏幕" handler:^{if(weakPanel.fullscreenHandler) weakPanel.fullscreenHandler(bundle);}];
         UIButton *close=[self action:@"xmark" label:@"关闭窗口" handler:^{if(weakPanel.closeHandler) weakPanel.closeHandler(bundle);}];
-        _park=[self action:@"pip.enter" label:@"挂起到右上角" handler:^{if(weakPanel.parkHandler) weakPanel.parkHandler(bundle);}];
+        _park=[self action:@"pip.enter" label:@"挂起为缩略窗" handler:^{if(weakPanel.parkHandler) weakPanel.parkHandler(bundle);}];
         _park.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
         _park.accessibilityIdentifier=@"harugalaxy.panel.park";
         close.tintColor=UIColor.systemRedColor;
@@ -66,7 +66,7 @@
     _park.enabled=window.model.state==MWWindowVisible || window.isParked;
     [_park setImage:nil forState:UIControlStateNormal];
     [_park setTitle:window.isParked ? @"还原" : @"挂起" forState:UIControlStateNormal];
-    _park.accessibilityLabel=window.isParked ? @"还原挂起窗口" : @"挂起到右上角";
+    _park.accessibilityLabel=window.isParked ? @"还原挂起窗口" : @"挂起为缩略窗";
     NSString *bundle=_bundle; __weak MWWindowPanel *panel=_panel;
     UIAction *compatible=[UIAction actionWithTitle:@"原始画布并重新打开" image:[UIImage systemImageNamed:@"rectangle.inset.filled"]
         identifier:nil handler:^(__kindof UIAction *action) {
@@ -82,7 +82,7 @@
         identifier:nil handler:^(__kindof UIAction *action) {
             (void)action; if(panel.openOriginalHandler) panel.openOriginalHandler(bundle);
         }];
-    UIAction *park=[UIAction actionWithTitle:window.isParked ? @"还原挂起窗口" : @"挂起到右上角" image:nil identifier:nil
+    UIAction *park=[UIAction actionWithTitle:window.isParked ? @"还原挂起窗口" : @"挂起为缩略窗" image:nil identifier:nil
         handler:^(__kindof UIAction *action){(void)action;if(panel.parkHandler) panel.parkHandler(bundle);}];
     if(!_park.enabled) park.attributes=UIMenuElementAttributesDisabled;
     NSMutableArray *items=[@[park,compatible,normal,original] mutableCopy];

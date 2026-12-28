@@ -59,6 +59,24 @@ NSString *const MWPreferencesDidChangeNotification=@"MWPreferencesDidChange";
     if(modes.count>=50 && !modes[bundle]) [modes removeAllObjects];
     modes[bundle]=@(mode); [NSUserDefaults.standardUserDefaults setObject:modes forKey:@"windowResizeModes"];
 }
+- (BOOL)parkedOriginForBundle:(NSString *)bundle x:(double *)x y:(double *)y {
+    if(!bundle.length) return NO;
+    id record=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"parkedOrigins"][bundle];
+    if(![record isKindOfClass:NSDictionary.class]) return NO;
+    id nx=record[@"x"],ny=record[@"y"];
+    if(![nx isKindOfClass:NSNumber.class] || ![ny isKindOfClass:NSNumber.class] ||
+       !isfinite([nx doubleValue]) || !isfinite([ny doubleValue])) return NO;
+    if(x) *x=MIN(1,MAX(0,[nx doubleValue]));
+    if(y) *y=MIN(1,MAX(0,[ny doubleValue]));
+    return YES;
+}
+- (void)saveParkedOriginForBundle:(NSString *)bundle x:(double)x y:(double)y {
+    if(!bundle.length || !isfinite(x) || !isfinite(y)) return;
+    NSMutableDictionary *origins=[[NSUserDefaults.standardUserDefaults dictionaryForKey:@"parkedOrigins"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    if(origins.count>=50 && !origins[bundle]) [origins removeAllObjects];
+    origins[bundle]=@{@"x":@(MIN(1,MAX(0,x))),@"y":@(MIN(1,MAX(0,y)))};
+    [NSUserDefaults.standardUserDefaults setObject:origins forKey:@"parkedOrigins"];
+}
 + (instancetype)shared {
     static MWPreferences *prefs; static dispatch_once_t once;
     dispatch_once(&once,^{prefs=[self new];}); return prefs;

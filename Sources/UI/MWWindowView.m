@@ -29,10 +29,12 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     UIView *_surface, *_content;
     MWGlassSurface *_bar, *_inputRail;
     UILabel *_message;
-    UIButton *_closeButton, *_minimize, *_maximize, *_retry, *_parkButton;
+    UIButton *_minimize, *_retry, *_parkButton;
     UIControl *_parkedShield;
     UIImageView *_restoreMark;
-    MWCornerHandle *_resize, *_freeResize, *_aspectTopLeft, *_freeBottomLeft;
+    MWCornerHandle *_resize, *_freeBottomLeft;
+    CGRect _parkedDragStartFrame;
+    UIPanGestureRecognizer *_parkedDragPan;
     UIActivityIndicatorView *_spinner;
     MWWindowModel _model;
     CGRect _viewport, _gestureFrame;
@@ -94,10 +96,8 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
         _bar=[[MWGlassSurface alloc] initWithCornerRadius:0];
         [_surface addSubview:_bar];
         _inputRail=[[MWGlassSurface alloc] initWithCornerRadius:0]; [_surface addSubview:_inputRail];
-        _closeButton=[self button:@"xmark" label:@"关闭小窗" color:UIColor.systemRedColor action:@selector(requestClose) x:0];
-        _minimize=[self button:@"minus" label:@"最小化" color:UIColor.systemOrangeColor action:@selector(requestMinimize) x:28];
-        _maximize=[self button:@"arrow.up.left.and.arrow.down.right" label:@"最大化或恢复" color:UIColor.systemGreenColor action:@selector(toggleMaximize) x:56];
-        _parkButton=[self button:@"pip.enter" label:@"挂起到右上角小窗" color:UIColor.systemBlueColor action:@selector(requestPark) x:84];
+        _minimize=[self button:@"minus" label:@"最小化" action:@selector(requestMinimize) x:0];
+        _parkButton=[self button:@"pip.enter" label:@"挂起为缩略窗" action:@selector(requestPark) x:28];
         [_parkButton setImage:MWParkingControlImage(NO) forState:UIControlStateNormal];
         _parkButton.accessibilityIdentifier=@"harugalaxy.window.park";
         _spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
@@ -109,8 +109,6 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
         [_retry addTarget:self action:@selector(retry) forControlEvents:UIControlEventTouchUpInside];
         [_content addSubview:_retry];
         _resize=[[MWCornerHandle alloc] initWithCorner:MWResizeBottomRight]; [_surface addSubview:_resize];
-        _freeResize=[[MWCornerHandle alloc] initWithCorner:MWResizeTopRight]; [_surface addSubview:_freeResize];
-        _aspectTopLeft=[[MWCornerHandle alloc] initWithCorner:MWResizeTopLeft]; [_surface addSubview:_aspectTopLeft];
         _freeBottomLeft=[[MWCornerHandle alloc] initWithCorner:MWResizeBottomLeft]; [_surface addSubview:_freeBottomLeft];
         UIPanGestureRecognizer *drag=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)];
         drag.delegate=self; drag.maximumNumberOfTouches=1; [_bar addGestureRecognizer:drag];
@@ -118,7 +116,7 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
         doubleTap.numberOfTapsRequired=2; doubleTap.delegate=self; [_bar addGestureRecognizer:doubleTap];
         UITapGestureRecognizer *focus=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(focus)];
         focus.delegate=self; [focus requireGestureRecognizerToFail:doubleTap]; [_bar addGestureRecognizer:focus];
-        for(MWCornerHandle *handle in @[_resize,_freeResize,_aspectTopLeft,_freeBottomLeft]) {
+        for(MWCornerHandle *handle in @[_resize,_freeBottomLeft]) {
             UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resize:)];
             pan.maximumNumberOfTouches=1; pan.delegate=self; [handle addGestureRecognizer:pan];
         }
@@ -126,20 +124,22 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
         _parkedShield.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:0.02];
         _parkedShield.accessibilityLabel=@"还原挂起窗口"; _parkedShield.accessibilityTraits=UIAccessibilityTraitButton;
         [_parkedShield addTarget:self action:@selector(requestRestore) forControlEvents:UIControlEventTouchUpInside];
+        _parkedDragPan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragParked:)];
+        _parkedDragPan.delegate=self; _parkedDragPan.maximumNumberOfTouches=1; [_parkedShield addGestureRecognizer:_parkedDragPan];
         [self addSubview:_parkedShield];
         _restoreMark=[[UIImageView alloc] initWithImage:MWParkingControlImage(YES)];
         _restoreMark.tintColor=UIColor.whiteColor; _restoreMark.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:0.35];
         _restoreMark.layer.cornerRadius=4; [_parkedShield addSubview:_restoreMark];
         MWRefreshAssistantCapturePrivacy(self,application.bundleIdentifier);
         [self setActive:YES]; [self updateStatus:nil];
-        MWLog(@"window.controls_installed",@{@"bundle":application.bundleIdentifier,@"layout":@"four_corners_flush_snap_v2",
+        MWLog(@"window.controls_installed",@{@"bundle":application.bundleIdentifier,@"layout":@"two_bottom_handles_two_controls_v3",
             @"parkButton":@(_parkButton!=nil),@"parkImage":@([_parkButton imageForState:UIControlStateNormal]!=nil),@"applicationTitle":@NO});
     }
     return self;
 }
-- (UIButton *)button:(NSString *)symbol label:(NSString *)label color:(UIColor *)color action:(SEL)action x:(CGFloat)x {
+- (UIButton *)button:(NSString *)symbol label:(NSString *)label action:(SEL)action x:(CGFloat)x {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
-    button.frame=CGRectMake(x,0,28,MWTitleHeight); button.tintColor=color;
+    button.frame=CGRectMake(x,0,28,MWTitleHeight); button.tintColor=UIColor.labelColor;
     [button setImage:[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
     button.accessibilityLabel=label; [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     [_bar.contentView addSubview:button]; return button;
@@ -167,8 +167,8 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     MWWindowControls controls=MWWindowControlRects(MWFromCGRect(self.bounds),titleInset,leading,trailing);
     _bar.frame=CGRectMake(controls.topLeft.x,controls.topLeft.y,
         controls.topRight.x+controls.topRight.width-controls.topLeft.x,controls.topLeft.height);
-    UIButton *buttons[]={_closeButton,_minimize,_maximize,_parkButton};
-    for(NSUInteger i=0;i<4;i++) {
+    UIButton *buttons[]={_minimize,_parkButton};
+    for(NSUInteger i=0;i<2;i++) {
         CGRect frame=MWToCGRect(controls.buttons[i]); frame.origin.x-=_bar.frame.origin.x; frame.origin.y-=_bar.frame.origin.y;
         buttons[i].frame=frame;
     }
@@ -203,10 +203,9 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     _message.frame=CGRectMake(16,MAX(12,CGRectGetMidY(_content.bounds)-16),MAX(1,_content.bounds.size.width-32),72);
     _retry.frame=CGRectMake(20,MIN(_content.bounds.size.height-48,CGRectGetMaxY(_message.frame)),MAX(1,_content.bounds.size.width-40),44);
     _resize.frame=MWToCGRect(controls.bottomRight); _freeBottomLeft.frame=MWToCGRect(controls.bottomLeft);
-    _freeResize.frame=MWToCGRect(controls.topRight); _aspectTopLeft.frame=MWToCGRect(controls.topLeft);
-    _resize.hidden=_freeResize.hidden=_aspectTopLeft.hidden=_freeBottomLeft.hidden=_model.maximized || _model.state!=MWWindowVisible;
+    _resize.hidden=_freeBottomLeft.hidden=_model.maximized || _model.state!=MWWindowVisible;
     [_surface bringSubviewToFront:_inputRail];
-    for(MWCornerHandle *handle in @[_resize,_freeResize,_aspectTopLeft,_freeBottomLeft]) [_surface bringSubviewToFront:handle];
+    for(MWCornerHandle *handle in @[_resize,_freeBottomLeft]) [_surface bringSubviewToFront:handle];
     _parkedShield.hidden=!self.isParked; _parkedShield.frame=self.bounds;
     _restoreMark.frame=CGRectMake(MAX(0,self.bounds.size.width-24),4,20,20);
     if(!CGSizeEqualToSize(_shadowSize,self.bounds.size) || _shadowMaximized!=_model.maximized) {
@@ -248,8 +247,8 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     if(self.hidden || self.alpha<=0.01 || !self.userInteractionEnabled || ![self pointInside:point withEvent:event]) return nil;
     // Resolve only the local handles before descending into the remote scene.
     // Their rectangles sit entirely in host chrome; no cross-window substitution.
-    MWCornerHandle *handles[]={_resize,_freeResize,_aspectTopLeft,_freeBottomLeft};
-    for(NSUInteger i=0;i<4;i++) {
+    MWCornerHandle *handles[]={_resize,_freeBottomLeft};
+    for(NSUInteger i=0;i<2;i++) {
         MWCornerHandle *handle=handles[i];
         if(handle && !handle.hidden && handle.userInteractionEnabled) {
             UIView *hit=[handle hitTest:[handle convertPoint:point fromView:self] withEvent:event];
@@ -356,9 +355,8 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     if(_userCloseStatus) {
         _message.text=_userCloseStatus; _message.hidden=NO; _retry.hidden=YES;
         [_spinner stopAnimating];
-        _minimize.enabled=_maximize.enabled=_parkButton.enabled=NO;
-        _closeButton.enabled=!_userClosePending;
-        _resize.hidden=_freeResize.hidden=_aspectTopLeft.hidden=_freeBottomLeft.hidden=_inputRail.hidden=YES;
+        _minimize.enabled=_parkButton.enabled=NO;
+        _resize.hidden=_freeBottomLeft.hidden=_inputRail.hidden=YES;
         return;
     }
     BOOL loading=_model.state==MWWindowLoading;
@@ -368,8 +366,8 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     _message.hidden=!loading && _model.state!=MWWindowFailed;
     _retry.hidden=_model.state!=MWWindowFailed;
     if(loading) [_spinner startAnimating]; else [_spinner stopAnimating];
-    _minimize.enabled=_maximize.enabled=_parkButton.enabled=(_model.state==MWWindowVisible);
-    _resize.hidden=_freeResize.hidden=_aspectTopLeft.hidden=_freeBottomLeft.hidden=_model.maximized || _model.state!=MWWindowVisible;
+    _minimize.enabled=_parkButton.enabled=(_model.state==MWWindowVisible);
+    _resize.hidden=_freeBottomLeft.hidden=_model.maximized || _model.state!=MWWindowVisible;
     _inputRail.hidden=_model.maximized || _model.state!=MWWindowVisible;
 }
 - (void)setActive:(BOOL)active {
@@ -417,6 +415,7 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     _surface.layer.borderColor=MWGlassBorderColor(self.traitCollection,_active).CGColor;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    if(recognizer==_parkedDragPan) return YES;
     if([recognizer.view isKindOfClass:MWCornerHandle.class]) return YES;
     // A pan beginning over title-bar buttons cancels the button's tap. Narrow
     // windows must still have a usable drag area when controls fill the bar.
@@ -426,8 +425,34 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     return YES;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
-    (void)gesture;
+    if(gesture==_parkedDragPan) return self.isParked;
     return !_dragging && !_resizing && !self.isParked && _model.state!=MWWindowClosed && _model.state!=MWWindowMinimized;
+}
+- (void)dragParked:(UIPanGestureRecognizer *)gesture {
+    if(!self.isParked) return;
+    if(gesture.state==UIGestureRecognizerStateBegan) {
+        _parkedDragStartFrame=self.frame;
+        [self.superview bringSubviewToFront:self];
+        return;
+    }
+    CGPoint translation=[gesture translationInView:self.superview];
+    CGRect safe=UIEdgeInsetsInsetRect(_viewport,_workspaceSafeInsets);
+    MWRect moved=MWMoveRect(MWFromCGRect(_parkedDragStartFrame),translation.x,translation.y,MWFromCGRect(safe));
+    BOOL terminal=gesture.state==UIGestureRecognizerStateEnded || gesture.state==UIGestureRecognizerStateCancelled ||
+        gesture.state==UIGestureRecognizerStateFailed;
+    if(terminal) {
+        if(gesture.state==UIGestureRecognizerStateEnded) {
+            self.frame=MWToCGRect(moved);
+            double normalizedX=0,normalizedY=0;
+            MWParkedNormalizedOrigin(MWFromCGRect(safe),MWFromCGRect(self.frame),&normalizedX,&normalizedY);
+            [MWPreferences.shared saveParkedOriginForBundle:_application.bundleIdentifier x:normalizedX y:normalizedY];
+            MWLog(@"window.parked_moved",@{@"bundle":_application.bundleIdentifier,@"x":@(normalizedX),@"y":@(normalizedY)});
+        } else {
+            self.frame=_parkedDragStartFrame;
+        }
+        return;
+    }
+    self.frame=MWToCGRect(moved);
 }
 - (void)drag:(UIPanGestureRecognizer *)gesture {
     if(_model.maximized || _model.state==MWWindowClosed || _model.state==MWWindowMinimized) return;
@@ -559,8 +584,6 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     if(!view) return @"none";
     if(self.isParked && [view isDescendantOfView:_parkedShield]) return @"parked_restore";
     if([view isDescendantOfView:_resize]) return @"bottom_right_aspect";
-    if([view isDescendantOfView:_freeResize]) return @"top_right_free";
-    if([view isDescendantOfView:_aspectTopLeft]) return @"top_left_aspect";
     if([view isDescendantOfView:_freeBottomLeft]) return @"bottom_left_free";
     if([view isDescendantOfView:_bar]) return @"title";
     if(_guestView && [view isDescendantOfView:_guestHost]) return @"guest_surface";
@@ -602,7 +625,7 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
         @"capturePrivacy":MWAssistantCapturePrivacyStatus(self),@"attached":@(self.window!=nil),@"hidden":@(self.hidden),@"hostHidden":@(_hostHidden),
         @"deliveredTouchStarts":@(_deliveredTouchStarts),@"geometry":[_guestHost geometrySnapshot],
         @"contentFrame":MWRectFields(_content.frame),@"railFrame":MWRectFields(_inputRail.frame),
-        @"cornerFrames":@[MWRectFields(_aspectTopLeft.frame),MWRectFields(_freeResize.frame),MWRectFields(_freeBottomLeft.frame),MWRectFields(_resize.frame)],
+        @"cornerFrames":@[MWRectFields(_freeBottomLeft.frame),MWRectFields(_resize.frame)],
         @"railVisible":@(!_resize.hidden),@"railOverlapsContent":@(!_resize.hidden && CGRectIntersectsRect(_inputRail.frame,_content.frame)),
         @"renderedInWindow":MWRectFields([self renderedGuestRectInWindow]),
         @"bottomHitProbes":[self bottomHitProbes],@"probeScope":@"host_window_query_not_remote_delivery",
@@ -642,7 +665,7 @@ static NSArray *MWRectFields(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(
     MWWindowState state=_model.state;
     _model=_gestureModel; _model.state=state; _canvasState=_gestureCanvasState;
     _dragging=NO; _resizing=NO; _resizeActivated=NO; _geometryGeneration++; _geometryUpdatePending=NO;
-    _freeResize.dragging=NO; _resize.dragging=NO; _aspectTopLeft.dragging=NO; _freeBottomLeft.dragging=NO;
+    _resize.dragging=NO; _freeBottomLeft.dragging=NO;
     [self updateSnapCandidate:MWSnapNone]; self.frame=MWToCGRect(_model.frame);
     [self commitSceneGeometry];
     MWTrace(@"window.gesture_cancelled",@{@"bundle":_application.bundleIdentifier});
